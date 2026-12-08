@@ -28,7 +28,14 @@ require("flash").setup({})
 require("gitsigns").setup({})
 
 require("blink.cmp").setup({
-  keymap = { preset = "default" },
+  -- Ctrl-j/k move through the menu (plain j/k have to type); Enter accepts, as in PyCharm.
+  -- Accepting a ty suggestion for a name not yet imported also adds its import.
+  keymap = {
+    preset = "default",
+    ["<C-j>"] = { "select_next", "fallback" },
+    ["<C-k>"] = { "select_prev", "fallback" },
+    ["<CR>"] = { "accept", "fallback" },
+  },
   fuzzy = { implementation = "lua" },
   completion = { documentation = { auto_show = true } },
   signature = { enabled = true },
