@@ -269,7 +269,7 @@ local function show_stop()
     relative = "editor", anchor = "NE", row = 1, col = vim.o.columns - 1, width = width, height = 1,
     border = "rounded", focusable = true,
     title = " " .. (tour.title or "tour") .. " ", title_pos = "left",
-    footer = " ]r [r · Space v: c comment, T stops, q end ", footer_pos = "right",
+    footer = " ]r [r · Space v: c comment, s send, T stops ", footer_pos = "right",
   }
   if tour.win and vim.api.nvim_win_is_valid(tour.win) then
     vim.api.nvim_win_set_config(tour.win, cfg)
@@ -310,8 +310,31 @@ function M.tour_move(step)
   if not tour then
     return false
   end
+  if step > 0 and tour.i == #tour.stops then
+    return M.tour_finish()
+  end
   tour.i = math.max(1, math.min(#tour.stops, tour.i + step))
   show_stop()
+  return true
+end
+
+-- ]r past the last stop: offer to send the open comments and end the tour.
+function M.tour_finish()
+  local file = review_file(0)
+  local open = 0
+  for _, c in ipairs(file and parse(file) or {}) do
+    open = open + (c.done and 0 or 1)
+  end
+  local question = open > 0
+      and ("Send %d comment%s to Claude and end the tour?"):format(open, open == 1 and "" or "s")
+      or "No open comments. End the tour?"
+  if vim.fn.confirm(question, "&Yes\n&No", 2) ~= 1 then
+    return true
+  end
+  M.tour_end()
+  if open > 0 then
+    M.send()
+  end
   return true
 end
 
