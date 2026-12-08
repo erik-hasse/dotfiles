@@ -31,3 +31,63 @@ vim.lsp.config("ruff", {
 })
 
 vim.lsp.enable({ "ty", "ruff" })
+
+-- Sort imports and format with ruff on save, in projects that configure ruff: elsewhere its
+-- defaults would restyle files nobody asked to change. <leader>cF turns it off for the
+-- session; `:noautocmd w` saves once without it.
+local function ruff_configured(root)
+  if not root then
+    return false
+  end
+  for _, name in ipairs({ "ruff.toml", ".ruff.toml" }) do
+    if vim.uv.fs_stat(root .. "/" .. name) then
+      return true
+    end
+  end
+  local ok, lines = pcall(vim.fn.readfile, root .. "/pyproject.toml")
+  return ok and vim.iter(lines):any(function(l) return l:match("^%[tool%.ruff") ~= nil end)
+end
+
+local function organize_imports(client, buf)
+  local params = {
+    textDocument = { uri = vim.uri_from_bufnr(buf) },
+    range = { start = { line = 0, character = 0 }, ["end"] = { line = 0, character = 0 } },
+    context = { only = { "source.organizeImports.ruff" }, diagnostics = {} },
+  }
+  local res = client:request_sync("textDocument/codeAction", params, 2000, buf)
+  for _, action in ipairs(res and res.result or {}) do
+    if not action.edit then
+      local resolved = client:request_sync("codeAction/resolve", action, 2000, buf)
+      action = resolved and resolved.result or action
+    end
+    if action.edit then
+      vim.lsp.util.apply_workspace_edit(action.edit, client.offset_encoding)
+    end
+  end
+end
+
+vim.api.nvim_create_autocmd("LspAttach", {
+  callback = function(args)
+    local client = vim.lsp.get_client_by_id(args.data.client_id)
+    if not client or client.name ~= "ruff" or not ruff_configured(client.root_dir) then
+      return
+    end
+    local buf = args.buf
+    vim.api.nvim_create_autocmd("BufWritePre", {
+      group = vim.api.nvim_create_augroup("ruff_on_save_" .. buf, { clear = true }),
+      buffer = buf,
+      callback = function()
+        if vim.g.no_format_on_save then
+          return
+        end
+        organize_imports(client, buf)
+        vim.lsp.buf.format({ bufnr = buf, id = client.id, timeout_ms = 2000 })
+      end,
+    })
+  end,
+})
+
+vim.keymap.set("n", "<leader>cF", function()
+  vim.g.no_format_on_save = not vim.g.no_format_on_save
+  vim.notify("format on save " .. (vim.g.no_format_on_save and "off" or "on"))
+end, { desc = "Toggle format on save" })
