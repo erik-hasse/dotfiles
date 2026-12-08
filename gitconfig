@@ -9,6 +9,9 @@
 	editor = nvim
 [merge]
 	tool = nvimdiff
+	conflictstyle = zdiff3
+[diff]
+	algorithm = histogram
 [color]
 	ui = true
 [alias]
