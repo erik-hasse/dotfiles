@@ -38,6 +38,8 @@
 	process = git-lfs filter-process
 [commit]
 	verbose = true
+[fetch]
+	prune = true
 [rebase]
 	autosquash = true
 [rerere]

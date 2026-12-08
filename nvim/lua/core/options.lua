@@ -34,6 +34,10 @@ o.wildmode = "longest:full,full"
 o.completeopt = "menu,menuone,noselect"
 
 o.sessionoptions = "buffers,curdir,folds,help,tabpages,winsize"
+-- Folds follow the syntax tree (set per buffer with treesitter); files open with all unfolded,
+-- and a closed fold shows its first line highlighted.
+o.foldlevelstart = 99
+o.foldtext = ""
 
 vim.diagnostic.config({
   virtual_text = { spacing = 2, source = "if_many" },
