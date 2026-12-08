@@ -9,6 +9,7 @@ vim.pack.add({
   { src = "https://github.com/saghen/blink.cmp", version = vim.version.range("1.*") },
   "https://github.com/windwp/nvim-autopairs",
   "https://github.com/MeanderingProgrammer/render-markdown.nvim",
+  "https://github.com/nvim-mini/mini.icons",
 }, { confirm = false })
 
 require("solarized").setup({})
@@ -29,20 +30,12 @@ require("which-key").setup({ preset = "helix", delay = 300 })
 require("flash").setup({})
 require("gitsigns").setup({})
 -- Markdown drawn in place in normal mode (headings, tables, code blocks, checkboxes); the
--- cursor's line shows as typed. Plain symbols: Orca's terminal font (SF Mono) has no Nerd Font
--- icons, which the defaults use.
+-- cursor's line shows as typed. Its icons, and mini.icons' file icons in pickers and the tree,
+-- need a Nerd Font (Orca's terminal font: JetBrainsMono Nerd Font Mono).
+require("mini.icons").setup()
 require("render-markdown").setup({
-  heading = { icons = {}, sign = false },
-  code = { sign = false, language_icon = false },
-  checkbox = { unchecked = { icon = "[ ] " }, checked = { icon = "[x] " } },
-  link = { enabled = false },
-  callout = {
-    note = { rendered = "Note" },
-    tip = { rendered = "Tip" },
-    important = { rendered = "Important" },
-    warning = { rendered = "Warning" },
-    caution = { rendered = "Caution" },
-  },
+  heading = { sign = false },
+  code = { sign = false },
 })
 
 -- Typing an opener inserts its closer; typing the closer when it is next steps over it.
