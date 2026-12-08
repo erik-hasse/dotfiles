@@ -106,14 +106,14 @@ function M.jump(dir)
   end
 end
 
--- Open the console in an Orca pane below this nvim (bin/ipy-pane).
+-- Open the console in an Orca pane below this nvim (bin/orca-pane).
 function M.start_console()
   local handle = vim.env.ORCA_TERMINAL_HANDLE
   if not handle then
     notify("not in an Orca terminal: run `ipy` in a terminal in " .. root(), vim.log.levels.WARN)
     return
   end
-  vim.system({ "ipy-pane", handle, root() }, { text = true }, function(res)
+  vim.system({ "orca-pane", handle, root(), "ipy" }, { text = true }, function(res)
     if res.code ~= 0 then
       vim.schedule(function() notify("could not start the console: " .. vim.trim(res.stderr or ""), vim.log.levels.ERROR) end)
     end

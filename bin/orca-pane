@@ -1,9 +1,11 @@
 #!/bin/zsh
-# Split an Orca pane off TERMINAL and start `ipy` in it for ROOT. Neovim's <leader>rs runs this.
-#   ipy-pane TERMINAL ROOT
-# ipy is typed into the new pane's shell once its prompt shows (#OrcaExec in bin/ov).
+# Split an Orca pane off TERMINAL and run COMMAND in it from DIR; print the new pane's handle.
+#   orca-pane TERMINAL DIR COMMAND...
+# Neovim uses it for the cell console (`ipy`) and the test pane. The command is typed into the
+# new pane's shell once its prompt shows (#OrcaExec in bin/ov), so it lands in that history.
 set -euo pipefail
-terminal=$1 root=$2
+terminal=$1 dir=$2
+shift 2
 
 pane=$(orca terminal split --terminal "$terminal" --direction horizontal --json | jq -r .result.split.handle)
 
@@ -13,5 +15,5 @@ for _ in {1..50}; do
   sleep 0.2
 done
 sleep 0.5
-orca terminal send --terminal "$pane" --text " cd ${(q)root} && ipy" --enter >/dev/null
+orca terminal send --terminal "$pane" --text "cd ${(q)dir} && $*" --enter >/dev/null
 print $pane
