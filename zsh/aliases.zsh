@@ -11,7 +11,6 @@ alias c=clear
 alias g=git
 alias vim=nvim
 alias py=python
-alias ipy=ipython
 alias rld='exec zsh'
 
 alias ...='cd ../..'

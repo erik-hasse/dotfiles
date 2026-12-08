@@ -76,24 +76,18 @@ function M.jump(dir)
   end
 end
 
--- Open the console in an Orca pane beside this nvim. Typed into the pane's shell, never
--- through --command or `exec` (#OrcaExec in bin/ov).
+-- Open the console in an Orca pane below this nvim (bin/ipy-pane).
 function M.start_console()
   local handle = vim.env.ORCA_TERMINAL_HANDLE
   if not handle then
     notify("not in an Orca terminal: run `ipy` in a terminal in " .. root(), vim.log.levels.WARN)
     return
   end
-  vim.system({ "orca", "terminal", "split", "--terminal", handle, "--direction", "horizontal", "--json" },
-    { text = true }, function(res)
-      local ok, out = pcall(vim.json.decode, res.stdout or "")
-      local term = ok and out.result and out.result.split and out.result.split.handle
-      if not term then
-        vim.schedule(function() notify("could not split the pane: " .. (res.stderr or ""), vim.log.levels.ERROR) end)
-        return
-      end
-      vim.system({ "orca", "terminal", "send", "--terminal", term, "--text", " cd " .. vim.fn.shellescape(root()) .. " && ipy", "--enter" })
-    end)
+  vim.system({ "ipy-pane", handle, root() }, { text = true }, function(res)
+    if res.code ~= 0 then
+      vim.schedule(function() notify("could not start the console: " .. vim.trim(res.stderr or ""), vim.log.levels.ERROR) end)
+    end
+  end)
 end
 
 function M.interrupt()

@@ -29,6 +29,7 @@ link bin/ov          ~/.local/bin/ov
 link bin/ov          ~/.local/bin/v
 link bin/ipy         ~/.local/bin/ipy
 link bin/cell        ~/.local/bin/cell
+link bin/ipy-pane    ~/.local/bin/ipy-pane
 link ipython/ipython_config.py        ~/.ipython/profile_default/ipython_config.py
 link jupyter/jupyter_console_config.py ~/.jupyter/jupyter_console_config.py
 

@@ -1,0 +1,19 @@
+#!/bin/zsh
+# Split an Orca pane off TERMINAL and start `ipy` in it for ROOT. Neovim's <leader>rs runs this.
+#   ipy-pane TERMINAL ROOT
+# ipy is typed into the new pane's shell once its prompt shows: text sent earlier gets
+# scrambled, and `exec` or --command leave it unable to read keys (##OrcaExec in bin/ov).
+set -euo pipefail
+terminal=$1 root=$2
+
+pane=$(orca terminal split --terminal "$terminal" --direction horizontal --json |
+  python3 -c 'import json,sys; print(json.load(sys.stdin)["result"]["split"]["handle"])')
+
+for _ in {1..50}; do
+  orca terminal show --terminal "$pane" --json 2>/dev/null |
+    python3 -c 'import json,sys; r=json.load(sys.stdin)["result"]; sys.exit(0 if (r.get("terminal") or r).get("preview","").strip() else 1)' && break
+  sleep 0.2
+done
+sleep 0.5
+orca terminal send --terminal "$pane" --text " cd ${(q)root} && ipy" --enter >/dev/null
+print $pane
