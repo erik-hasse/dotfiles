@@ -7,6 +7,7 @@ vim.pack.add({
   "https://github.com/lewis6991/gitsigns.nvim",
   { src = "https://github.com/nvim-treesitter/nvim-treesitter", version = "main" },
   { src = "https://github.com/saghen/blink.cmp", version = vim.version.range("1.*") },
+  "https://github.com/windwp/nvim-autopairs",
 }, { confirm = false })
 
 require("solarized").setup({})
@@ -26,6 +27,34 @@ require("snacks").setup({
 require("which-key").setup({ preset = "helix", delay = 300 })
 require("flash").setup({})
 require("gitsigns").setup({})
+-- Typing an opener inserts its closer; typing the closer when it is next steps over it.
+-- Python's triple quotes pair too. check_ts: no pairing inside strings and comments.
+local autopairs = require("nvim-autopairs")
+autopairs.setup({ check_ts = true })
+-- Closing a triple-quoted string steps over the closers already there. The plugin decides by
+-- quote parity, which fails inside `"""`: with `"""doc""|"` the next `"` would insert, or open a
+-- new triple pair. Step over when the quotes before the cursor and the run after it make three.
+for _, q in ipairs({ '"', "'" }) do
+  for _, rule in ipairs(autopairs.get_rules(q:rep(3))) do
+    table.insert(rule.pair_cond, 1, function(opts)
+      if opts.next_char == q then
+        return false
+      end
+    end)
+  end
+  for _, rule in ipairs(autopairs.get_rules(q)) do
+    table.insert(rule.move_cond, 1, function(opts)
+      if vim.bo.filetype ~= "python" or opts.next_char ~= q then
+        return nil
+      end
+      local before = #opts.line:sub(1, opts.col - 1):match(q .. "*$")
+      local after = #opts.line:sub(opts.col):match("^" .. q .. "*")
+      if before + after == 3 then
+        return true
+      end
+    end)
+  end
+end
 
 require("blink.cmp").setup({
   -- Ctrl-j/k move through the menu (plain j/k have to type); Enter accepts, as in PyCharm.

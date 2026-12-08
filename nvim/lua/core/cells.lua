@@ -1,8 +1,10 @@
--- `# %%` cells run on the worktree's IPython kernel (bin/ipy starts it beside this nvim, in an
--- Orca pane; bin/cell talks to it). Output and plots show in that console.
+-- `# %%` cells run on the worktree's IPython kernel (bin/ipy starts it beside this nvim, in an Orca
+-- pane; bin/cell talks to it). Output and plots show in that console.
 local M = {}
 
-local MARKER = "^# %%"
+-- `# %%` and `#%%` both start a cell. Lua pattern for lines, Vim regex for search().
+local MARKER = "^#%s*%%%%"
+local MARKER_RE = [[^#\s*%%]]
 
 local function root()
   return require("core.worktree").root or vim.fn.getcwd()
@@ -71,7 +73,7 @@ end
 
 function M.jump(dir)
   local flags = dir > 0 and "W" or "bW"
-  if vim.fn.search(MARKER, flags) == 0 then
+  if vim.fn.search(MARKER_RE, flags) == 0 then
     vim.cmd(dir > 0 and "normal! G" or "normal! gg")
   end
 end
