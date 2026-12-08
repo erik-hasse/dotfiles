@@ -25,6 +25,7 @@ link gitconfig       ~/.gitconfig
 link git/ignore      ~/.config/git/ignore
 link dircolors       ~/.dircolors
 link karabiner       ~/.config/karabiner
+link orca/keybindings.json ~/.orca/keybindings.json
 link bin/ov          ~/.local/bin/ov
 link bin/ov          ~/.local/bin/v
 link bin/ipy         ~/.local/bin/ipy
@@ -41,4 +42,8 @@ done
 fzf_tab=~/.local/share/zsh/plugins/fzf-tab
 [[ -d $fzf_tab ]] || git clone --depth 1 https://github.com/Aloxaf/fzf-tab $fzf_tab
 
-print "Install tools with: brew bundle --file $repo/Brewfile"
+if (( $+commands[brew] )); then
+  brew bundle --file $repo/Brewfile
+else
+  print "Install Homebrew, then rerun this script for the tools in the Brewfile"
+fi

@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "keybindings": {
+    "tab.selectByIndex": "Mod+1",
+    "workspace.selectByIndex": "Ctrl+1"
+  },
+  "platforms": {
+    "darwin": {},
+    "linux": {},
+    "win32": {}
+  }
+}
