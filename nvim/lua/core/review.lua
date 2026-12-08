@@ -273,7 +273,7 @@ local function show_stop()
     relative = "editor", anchor = "NE", row = 1, col = vim.o.columns - 1, width = width,
     height = math.min(height, math.floor(vim.o.lines / 2)), border = "rounded", focusable = true,
     title = " " .. (tour.title or "tour") .. " ", title_pos = "left",
-    footer = " ]r next · [r prev · Space r T stops · Space r q end ", footer_pos = "right",
+    footer = " Space v c comment · ]r next · [r prev · Space v T stops · Space v q end ", footer_pos = "right",
   }
   if tour.win and vim.api.nvim_win_is_valid(tour.win) then
     vim.api.nvim_win_set_config(tour.win, cfg)
@@ -354,22 +354,22 @@ end
 -- Keys ------------------------------------------------------------------------------------------
 
 local map = vim.keymap.set
-map("n", "<leader>rc", function()
+map("n", "<leader>vc", function()
   local l = vim.fn.line(".")
   M.comment(l, l)
 end, { desc = "Comment on line" })
-map("x", "<leader>rc", function()
+map("x", "<leader>vc", function()
   local a, b = vim.fn.line("v"), vim.fn.line(".")
   vim.api.nvim_feedkeys(vim.keycode("<Esc>"), "nx", false)
   M.comment(math.min(a, b), math.max(a, b))
 end, { desc = "Comment on selection" })
-map("n", "<leader>rr", M.open_review, { desc = "Open review.md" })
-map("n", "<leader>rl", M.list, { desc = "List open comments" })
-map("n", "<leader>rs", M.send, { desc = "Send comments to Claude" })
-map("n", "<leader>rt", M.tour_start, { desc = "Start tour" })
-map("n", "<leader>rT", M.tour_pick, { desc = "Tour stops" })
-map("n", "<leader>rq", M.tour_end, { desc = "End tour" })
-map("n", "<leader>rd", M.diff, { desc = "Diff against base" })
+map("n", "<leader>vr", M.open_review, { desc = "Open review.md" })
+map("n", "<leader>vl", M.list, { desc = "List open comments" })
+map("n", "<leader>vs", M.send, { desc = "Send comments to Claude" })
+map("n", "<leader>vt", M.tour_start, { desc = "Start tour" })
+map("n", "<leader>vT", M.tour_pick, { desc = "Tour stops" })
+map("n", "<leader>vq", M.tour_end, { desc = "End tour" })
+map("n", "<leader>vd", M.diff, { desc = "Diff against base" })
 map("n", "]r", function() M.tour_move(1) end, { desc = "Next tour stop" })
 map("n", "[r", function() M.tour_move(-1) end, { desc = "Previous tour stop" })
 
@@ -378,6 +378,6 @@ vim.api.nvim_create_autocmd({ "BufEnter", "FocusGained" }, {
   callback = function(ev) M.refresh(ev.buf) end,
 })
 
-require("which-key").add({ { "<leader>r", group = "review" } })
+require("which-key").add({ { "<leader>v", group = "review" } })
 
 return M
