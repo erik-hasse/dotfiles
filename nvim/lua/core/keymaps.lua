@@ -15,6 +15,10 @@ map("n", "<C-j>", "<C-w>j")
 map("n", "<C-k>", "<C-w>k")
 map("n", "<C-l>", "<C-w>l")
 
+-- PyCharm's Cmd-[ / Cmd-] (Orca keeps Cmd). Shifted Ctrl reaches nvim through the kitty keyboard protocol.
+map("n", "<C-S-h>", "<C-o>", { desc = "Jump back" })
+map("n", "<C-S-l>", "<C-i>", { desc = "Jump forward" })
+
 -- Code navigation through the picker, so a single result jumps and several open a list.
 map("n", "gd", pick("lsp_definitions"), { desc = "Definition" })
 map("n", "gD", pick("lsp_declarations"), { desc = "Declaration" })
