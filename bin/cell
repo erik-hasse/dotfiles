@@ -9,13 +9,13 @@
     cell vars  ROOT        prints the user namespace as JSON rows
     cell repr  ROOT NAME   prints a long repr of one variable
     cell interrupt ROOT    interrupts the running cell
+    cell ping  ROOT        exits 0 if the kernel answers within 3 s
 """
 
 import ast
 import hashlib
 import json
 import os
-import signal
 import sys
 from pathlib import Path
 
@@ -65,14 +65,29 @@ def key(root: str) -> str:
     return hashlib.sha256(root.encode()).hexdigest()[:16]
 
 
-def connect(root: str) -> BlockingKernelClient:
+def control(client: BlockingKernelClient, msg_type: str, timeout: float) -> dict:
+    """Request on the control channel, which a kernel answers even while a cell runs."""
+    msg = client.session.msg(msg_type, {})
+    client.control_channel.send(msg)
+    while True:
+        reply = client.get_control_msg(timeout=timeout)
+        if reply["parent_header"].get("msg_id") == msg["header"]["msg_id"]:
+            return reply["content"]
+
+
+def connect(root: str, timeout: float | None = 10) -> BlockingKernelClient:
     conn = STATE / f"{key(root)}.json"
     if not conn.exists():
         raise SystemExit(f"no kernel for {root}: run `ipy` there first")
     client = BlockingKernelClient(connection_file=str(conn))
     client.load_connection_file()
     client.start_channels()
-    client.wait_for_ready(timeout=10)
+    if timeout is None:
+        return client
+    try:
+        client.wait_for_ready(timeout=timeout)
+    except RuntimeError:
+        raise SystemExit(f"the kernel for {root} does not answer: restart it with `ipy`") from None
     return client
 
 
@@ -95,9 +110,12 @@ def expression(client: BlockingKernelClient, expr: str) -> str:
 
 def main() -> None:
     command, root, *rest = sys.argv[1:]
-    if command == "interrupt":
-        pid = int((STATE / f"{key(root)}.pid").read_text())
-        os.kill(pid, signal.SIGINT)
+    if command in ("ping", "interrupt"):
+        client = connect(root, timeout=None)
+        try:
+            control(client, "kernel_info_request" if command == "ping" else "interrupt_request", timeout=3)
+        except Exception:
+            raise SystemExit(f"the kernel for {root} does not answer: restart it with `ipy`") from None
         return
     client = connect(root)
     if command == "exec":

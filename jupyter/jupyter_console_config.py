@@ -28,4 +28,5 @@ c.ZMQTerminalInteractiveShell.other_output_prefix = "nvim "
 c.ZMQTerminalInteractiveShell.image_handler = "callable"
 c.ZMQTerminalInteractiveShell.callable_image_handler = show_png_kitty
 c.ZMQTerminalInteractiveShell.editing_mode = "vi"
-c.ZMQTerminalInteractiveShell.confirm_exit = False
+# Its vi-mode label slices str(enum), which newer Pythons print differently ("[utM]").
+c.ZMQTerminalInteractiveShell.prompt_includes_vi_mode = False

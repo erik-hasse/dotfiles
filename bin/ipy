@@ -1,6 +1,6 @@
 #!/bin/zsh
 # Start an IPython kernel for the current git worktree and a console on it. Neovim runs cells
-# on the same kernel through `cell`; the console shows them and their output, plots included.
+# on the same kernel through `cell`; the console shows them and their output.
 # The kernel uses the project's .venv when it has ipykernel, else `uv run --with ipykernel`.
 set -euo pipefail
 
@@ -8,24 +8,31 @@ root=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
 key=$(printf %s "$root" | shasum -a 256 | cut -c1-16)
 state=${XDG_STATE_HOME:-$HOME/.local/state}/cells
 conn=$state/$key.json
-pidfile=$state/$key.pid
 mkdir -p $state
 
-if [[ -f $pidfile ]] && kill -0 "$(<$pidfile)" 2>/dev/null; then
-  print -u2 "ipy: a kernel for $root is already running (pid $(<$pidfile)); attaching to it."
+stop_kernel() {
+  # Matches both `uv run` and the python it starts, which share the connection-file argument.
+  pkill -f -- "ipykernel_launcher -f $conn" 2>/dev/null || true
+  rm -f -- $conn
+}
+
+if [[ -s $conn ]] && cell ping $root 2>/dev/null; then
+  print -u2 "ipy: attaching to the running kernel for $root"
 else
-  rm -f $conn
+  stop_kernel
   cd $root
   if [[ -x .venv/bin/python ]] && .venv/bin/python -c 'import ipykernel' 2>/dev/null; then
     kernel=(.venv/bin/python -m ipykernel_launcher)
   else
     kernel=(uv run --with ipykernel python -m ipykernel_launcher)
   fi
-  $kernel -f $conn >$state/$key.log 2>&1 &
-  print $! > $pidfile
-  for _ in {1..100}; do [[ -s $conn ]] && break; sleep 0.1; done
+  # No terminal for the kernel: a background job holding the tty can hang once the pane closes.
+  $kernel -f $conn </dev/null >$state/$key.log 2>&1 &!
+  for _ in {1..300}; do [[ -s $conn ]] && break; sleep 0.1; done
   [[ -s $conn ]] || { print -u2 "ipy: kernel did not start; see $state/$key.log"; exit 1 }
-  trap 'kill "$(<$pidfile)" 2>/dev/null; rm -f $conn $pidfile' EXIT
+  trap stop_kernel EXIT
+  trap 'exit 129' HUP
+  trap 'exit 143' TERM
 fi
 
 uvx --quiet --from jupyter-console jupyter-console --existing $conn
