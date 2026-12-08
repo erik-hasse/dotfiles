@@ -2,7 +2,7 @@
 # which git ignores.
 ZCONF=${${(%):-%x}:A:h}
 
-for f in options completion keys aliases prompt plugins; do
+for f in options completion keys aliases venv prompt plugins; do
   source $ZCONF/$f.zsh
 done
 for f in $ZCONF/local/*.zsh(N); do
