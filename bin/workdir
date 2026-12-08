@@ -1,0 +1,24 @@
+#!/bin/zsh
+# Print (and create) the shared work folder for a path: ~/work/<repo>/<topic>.
+#   workdir [-n] [PATH] [TOPIC]      -n: print the folder without creating it
+# The repo is the main checkout's folder name, so every worktree of a repo shares ~/work/<repo>.
+# The topic defaults to the branch, without an "erik-" prefix. A path already inside ~/work is
+# its own folder.
+set -euo pipefail
+create=1
+[[ ${1:-} == -n ]] && { create=0; shift }
+work=${WORK_HOME:-$HOME/work}
+target=${1:-$PWD}
+[[ -d $target ]] || target=${target:h}
+target=${target:A}
+if [[ $target == $work || $target == $work/* ]]; then
+  print -r -- $target
+  exit
+fi
+common=$(git -C $target rev-parse --path-format=absolute --git-common-dir)
+repo=${${common%/.git}:t}
+topic=${2:-$(git -C $target branch --show-current)}
+topic=${${topic#erik-}:-detached}
+dir=$work/$repo/${topic//\//-}
+(( create )) && mkdir -p $dir
+print -r -- $dir

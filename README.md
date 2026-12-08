@@ -16,5 +16,7 @@ macOS: zsh, Neovim, git.
   Orca keeps its other settings in app state, so set these by hand: Settings → Browser →
   Terminal link actions: *Leave to terminal* (clicks reach nvim); terminal font:
   `JetBrainsMono Nerd Font Mono`.
+- `bin/workdir`: print (and create) `~/work/<repo>/<topic>`, the shared folder for a branch's
+  plans, notes, review comments and tours. `nvim/lua/core/review.lua` reads and writes there.
 - `bin/ov`: open `file:line` in the current git worktree's Neovim, from an agent (`ov`) or
   a shell (`v`). Built for the Orca terminal app.

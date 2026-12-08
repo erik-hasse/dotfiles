@@ -1,0 +1,383 @@
+-- Review in place: comments on lines go to the topic's review.md, and a tour.json written by Claude
+-- walks through the parts of a change worth reading. Both live in the topic's folder (bin/workdir).
+--
+-- review.md entries, one per comment; Claude ticks the box and adds a "→" reply line:
+--   ## [ ] path/from/root.py:12-14
+--   > quoted line
+--
+--   comment text
+--
+-- tour.json: { "title", "root", "base", "stops": [{ "file", "line", "end"?, "title", "note" }] }
+local M = {}
+
+local ns = vim.api.nvim_create_namespace("review")
+local tour_ns = vim.api.nvim_create_namespace("review_tour")
+local WORK = vim.fs.normalize(vim.env.WORK_HOME or "~/work")
+
+local function in_work(path)
+  return path == WORK or vim.startswith(path, WORK .. "/")
+end
+
+local function buf_path(buf)
+  local name = vim.api.nvim_buf_get_name(buf or 0)
+  return name ~= "" and vim.fs.normalize(vim.fn.fnamemodify(name, ":p")) or nil
+end
+
+-- The folder that relative paths in review.md and tour.json start from.
+local function root_of(path)
+  if in_work(path) then
+    return vim.fs.dirname(path)
+  end
+  return vim.fs.root(path, ".git") or vim.fs.dirname(path)
+end
+
+local function topic_dir(path, peek)
+  local cmd = peek and { "workdir", "-n", vim.fs.dirname(path) } or { "workdir", vim.fs.dirname(path) }
+  local res = vim.system(cmd, { text = true }):wait()
+  if res.code ~= 0 then
+    vim.notify("workdir: " .. vim.trim(res.stderr or ""), vim.log.levels.ERROR)
+    return nil
+  end
+  return vim.trim(res.stdout)
+end
+
+local function relpath(root, path)
+  return vim.fs.relpath(root, path) or path
+end
+
+-- Comments --------------------------------------------------------------------------------------
+
+local function parse(file)
+  local items = {}
+  if vim.fn.filereadable(file) == 0 then
+    return items
+  end
+  local cur
+  for i, line in ipairs(vim.fn.readfile(file)) do
+    local mark, rel, l1, l2 = line:match("^## %[([ xX])%] (.-):(%d+)%-?(%d*)%s*$")
+    if mark then
+      cur = { done = mark ~= " ", file = rel, line = tonumber(l1), ["end"] = tonumber(l2) or tonumber(l1),
+              text = {}, lnum = i }
+      table.insert(items, cur)
+    elseif cur and line ~= "" and not line:match("^>") then
+      table.insert(cur.text, line)
+    end
+  end
+  return items
+end
+
+local function review_file(buf)
+  local path = buf_path(buf)
+  if not path then
+    return nil
+  end
+  local dir = in_work(path) and vim.fs.dirname(path) or topic_dir(path)
+  return dir and (dir .. "/review.md"), path
+end
+
+function M.refresh(buf)
+  buf = buf or vim.api.nvim_get_current_buf()
+  if vim.bo[buf].buftype ~= "" then
+    return
+  end
+  vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
+  local path = buf_path(buf)
+  if not path or vim.fs.basename(path) == "review.md" then
+    return
+  end
+  local dir = in_work(path) and vim.fs.dirname(path) or vim.b[buf].review_dir
+  if not dir then
+    -- Only look up the topic folder when the buffer sits in a git repo; cache it per buffer.
+    if not vim.fs.root(path, ".git") then
+      return
+    end
+    dir = topic_dir(path, true)
+    vim.b[buf].review_dir = dir
+  end
+  local rel = relpath(root_of(path), path)
+  local count = vim.api.nvim_buf_line_count(buf)
+  for _, c in ipairs(parse(dir .. "/review.md")) do
+    if c.file == rel and c.line <= count then
+      local first = c.text[1] or ""
+      vim.api.nvim_buf_set_extmark(buf, ns, c.line - 1, 0, {
+        sign_text = c.done and "✓" or "▍",
+        sign_hl_group = c.done and "Comment" or "DiagnosticInfo",
+        virt_text = not c.done and { { "  " .. first, "DiagnosticVirtualTextInfo" } } or nil,
+      })
+    end
+  end
+end
+
+local function write_comment(file, path, l1, l2, body)
+  local root = root_of(path)
+  local out = {}
+  if vim.fn.filereadable(file) == 0 then
+    out = { "# Review", "", "Root: " .. root, "" }
+  end
+  local lines = vim.api.nvim_buf_get_lines(0, l1 - 1, l2, false)
+  table.insert(out, ("## [ ] %s:%d%s"):format(relpath(root, path), l1, l2 > l1 and ("-" .. l2) or ""))
+  for i = 1, math.min(#lines, 6) do
+    table.insert(out, "> " .. lines[i])
+  end
+  if #lines > 6 then
+    table.insert(out, "> …")
+  end
+  table.insert(out, "")
+  vim.list_extend(out, body)
+  table.insert(out, "")
+  vim.fn.writefile(out, file, "a")
+end
+
+-- Opens a small editor for the comment: <C-s> or <CR> in normal mode saves, q or <Esc> cancels.
+function M.comment(l1, l2)
+  local file, path = review_file(0)
+  if not file then
+    return
+  end
+  local src = vim.api.nvim_get_current_buf()
+  local buf = vim.api.nvim_create_buf(false, true)
+  vim.bo[buf].filetype = "markdown"
+  local width = math.min(80, vim.o.columns - 4)
+  local win = vim.api.nvim_open_win(buf, true, {
+    relative = "cursor", row = 1, col = 0, width = width, height = 6, border = "rounded",
+    title = (" comment on %d%s "):format(l1, l2 > l1 and ("-" .. l2) or ""), title_pos = "left",
+    footer = " <C-s> save · q cancel ", footer_pos = "right",
+  })
+  local function close()
+    if vim.api.nvim_win_is_valid(win) then
+      vim.api.nvim_win_close(win, true)
+    end
+    vim.cmd.stopinsert()
+  end
+  local function save()
+    local body = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+    close()
+    if vim.trim(table.concat(body, "\n")) == "" then
+      return
+    end
+    vim.api.nvim_buf_call(src, function()
+      write_comment(file, path, l1, l2, body)
+    end)
+    M.refresh(src)
+  end
+  vim.keymap.set({ "n", "i" }, "<C-s>", save, { buffer = buf })
+  vim.keymap.set("n", "<CR>", save, { buffer = buf })
+  vim.keymap.set("n", "q", close, { buffer = buf })
+  vim.keymap.set("n", "<Esc>", close, { buffer = buf })
+  vim.cmd.startinsert()
+end
+
+function M.open_review()
+  local file = review_file(0)
+  if file then
+    vim.cmd("split " .. vim.fn.fnameescape(file))
+  end
+end
+
+function M.list()
+  local file, path = review_file(0)
+  if not file then
+    return
+  end
+  local root = root_of(path)
+  for _, line in ipairs(vim.fn.readfile(file, "", 4)) do
+    root = line:match("^Root: (.+)$") or root
+  end
+  local items = {}
+  for _, c in ipairs(parse(file)) do
+    if not c.done then
+      table.insert(items, { filename = root .. "/" .. c.file, lnum = c.line, text = c.text[1] or "" })
+    end
+  end
+  if #items == 0 then
+    vim.notify("No open review comments")
+    return
+  end
+  vim.fn.setqflist({}, " ", { title = "Review comments", items = items })
+  Snacks.picker.qflist()
+end
+
+-- Tells the Claude session in this worktree that the comments are ready.
+function M.send()
+  local file, path = review_file(0)
+  if not file or vim.fn.filereadable(file) == 0 then
+    vim.notify("No review comments yet", vim.log.levels.WARN)
+    return
+  end
+  local res = vim.system({ "orca", "terminal", "list", "--json" }, { text = true }):wait()
+  local ok, data = pcall(vim.json.decode, res.stdout or "")
+  if not ok then
+    vim.notify("orca terminal list failed", vim.log.levels.ERROR)
+    return
+  end
+  local root = root_of(path)
+  local agents, here = {}, {}
+  for _, t in ipairs(data.result.terminals) do
+    if t.agentIdentity == "claude" and t.connected then
+      table.insert(agents, t)
+      if t.worktreePath == root then
+        table.insert(here, t)
+      end
+    end
+  end
+  local message = ("Review comments are ready in %s: work through the open ones."):format(file)
+  local function deliver(t)
+    vim.system({ "orca", "terminal", "send", "--terminal", t.handle, "--text", message, "--enter" }, {},
+      vim.schedule_wrap(function(r)
+        vim.notify(r.code == 0 and ("Sent to " .. t.title) or "Send failed", r.code == 0 and nil or vim.log.levels.ERROR)
+      end))
+  end
+  if #here == 1 then
+    return deliver(here[1])
+  end
+  local choices = #here > 1 and here or agents
+  vim.ui.select(choices, {
+    prompt = "Send to which Claude?",
+    format_item = function(t) return ("%s  (%s)"):format(t.title, vim.fs.basename(t.worktreePath)) end,
+  }, function(t)
+    if t then
+      deliver(t)
+    end
+  end)
+end
+
+-- Tours -----------------------------------------------------------------------------------------
+
+local tour -- { title, root, base, stops, i, win, buf }
+
+local function show_stop()
+  local s = tour.stops[tour.i]
+  local file = s.file:sub(1, 1) == "/" and s.file or (tour.root .. "/" .. s.file)
+  vim.cmd("edit " .. vim.fn.fnameescape(file))
+  local last = vim.api.nvim_buf_line_count(0)
+  local l1 = math.min(s.line or 1, last)
+  local l2 = math.min(s["end"] or l1, last)
+  vim.api.nvim_win_set_cursor(0, { l1, 0 })
+  vim.cmd("normal! zvzt")
+  vim.api.nvim_buf_clear_namespace(0, tour_ns, 0, -1)
+  vim.api.nvim_buf_set_extmark(0, tour_ns, l1 - 1, 0, { end_row = l2, hl_group = "CursorLine", hl_eol = true })
+
+  local text = { ("%d/%d  %s"):format(tour.i, #tour.stops, s.title or s.file), "" }
+  vim.list_extend(text, vim.split(s.note or "", "\n"))
+  local width = math.min(64, math.floor(vim.o.columns * 0.4))
+  if not (tour.buf and vim.api.nvim_buf_is_valid(tour.buf)) then
+    tour.buf = vim.api.nvim_create_buf(false, true)
+    vim.bo[tour.buf].filetype = "markdown"
+  end
+  vim.api.nvim_buf_set_lines(tour.buf, 0, -1, false, text)
+  local height = 0
+  for _, line in ipairs(text) do
+    height = height + math.max(1, math.ceil(vim.fn.strdisplaywidth(line) / width))
+  end
+  local cfg = {
+    relative = "editor", anchor = "NE", row = 1, col = vim.o.columns - 1, width = width,
+    height = math.min(height, math.floor(vim.o.lines / 2)), border = "rounded", focusable = true,
+    title = " " .. (tour.title or "tour") .. " ", title_pos = "left",
+    footer = " ]r next · [r prev · Space r T stops · Space r q end ", footer_pos = "right",
+  }
+  if tour.win and vim.api.nvim_win_is_valid(tour.win) then
+    vim.api.nvim_win_set_config(tour.win, cfg)
+  else
+    tour.win = vim.api.nvim_open_win(tour.buf, false, cfg)
+    vim.wo[tour.win].wrap = true
+    vim.wo[tour.win].linebreak = true
+  end
+end
+
+function M.tour_start()
+  local path = buf_path(0) or (vim.fn.getcwd() .. "/.")
+  local dir = in_work(path) and vim.fs.dirname(path) or topic_dir(path)
+  local file = dir and (dir .. "/tour.json")
+  if not file or vim.fn.filereadable(file) == 0 then
+    vim.notify("No tour for this topic: ask Claude for one", vim.log.levels.WARN)
+    return
+  end
+  local ok, data = pcall(vim.json.decode, table.concat(vim.fn.readfile(file), "\n"))
+  if not ok or type(data.stops) ~= "table" or #data.stops == 0 then
+    vim.notify("tour.json has no stops", vim.log.levels.ERROR)
+    return
+  end
+  M.tour_end()
+  tour = { title = data.title, root = data.root or root_of(path), base = data.base, stops = data.stops, i = 1 }
+  if tour.base then
+    -- Signs show what changed against the base, not against the index.
+    pcall(require("gitsigns").change_base, tour.base, true)
+  end
+  show_stop()
+end
+
+function M.tour_move(step)
+  if not tour then
+    return false
+  end
+  tour.i = math.max(1, math.min(#tour.stops, tour.i + step))
+  show_stop()
+  return true
+end
+
+function M.tour_pick()
+  if not tour then
+    return M.tour_start()
+  end
+  vim.ui.select(tour.stops, {
+    prompt = tour.title or "Tour",
+    format_item = function(s) return ("%s  %s:%d"):format(s.title or "", s.file, s.line or 1) end,
+  }, function(_, idx)
+    if idx then
+      tour.i = idx
+      show_stop()
+    end
+  end)
+end
+
+function M.tour_end()
+  if not tour then
+    return
+  end
+  if tour.win and vim.api.nvim_win_is_valid(tour.win) then
+    vim.api.nvim_win_close(tour.win, true)
+  end
+  for _, b in ipairs(vim.api.nvim_list_bufs()) do
+    vim.api.nvim_buf_clear_namespace(b, tour_ns, 0, -1)
+  end
+  if tour.base then
+    pcall(require("gitsigns").reset_base, true)
+  end
+  tour = nil
+end
+
+-- The diff of this file against the tour's base (or origin/main), side by side.
+function M.diff()
+  require("gitsigns").diffthis(tour and tour.base or "origin/main", { vertical = true })
+end
+
+-- Keys ------------------------------------------------------------------------------------------
+
+local map = vim.keymap.set
+map("n", "<leader>rc", function()
+  local l = vim.fn.line(".")
+  M.comment(l, l)
+end, { desc = "Comment on line" })
+map("x", "<leader>rc", function()
+  local a, b = vim.fn.line("v"), vim.fn.line(".")
+  vim.api.nvim_feedkeys(vim.keycode("<Esc>"), "nx", false)
+  M.comment(math.min(a, b), math.max(a, b))
+end, { desc = "Comment on selection" })
+map("n", "<leader>rr", M.open_review, { desc = "Open review.md" })
+map("n", "<leader>rl", M.list, { desc = "List open comments" })
+map("n", "<leader>rs", M.send, { desc = "Send comments to Claude" })
+map("n", "<leader>rt", M.tour_start, { desc = "Start tour" })
+map("n", "<leader>rT", M.tour_pick, { desc = "Tour stops" })
+map("n", "<leader>rq", M.tour_end, { desc = "End tour" })
+map("n", "<leader>rd", M.diff, { desc = "Diff against base" })
+map("n", "]r", function() M.tour_move(1) end, { desc = "Next tour stop" })
+map("n", "[r", function() M.tour_move(-1) end, { desc = "Previous tour stop" })
+
+vim.api.nvim_create_autocmd({ "BufEnter", "FocusGained" }, {
+  group = vim.api.nvim_create_augroup("review_marks", {}),
+  callback = function(ev) M.refresh(ev.buf) end,
+})
+
+require("which-key").add({ { "<leader>r", group = "review" } })
+
+return M
