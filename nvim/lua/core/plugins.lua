@@ -8,6 +8,7 @@ vim.pack.add({
   { src = "https://github.com/nvim-treesitter/nvim-treesitter", version = "main" },
   { src = "https://github.com/saghen/blink.cmp", version = vim.version.range("1.*") },
   "https://github.com/windwp/nvim-autopairs",
+  "https://github.com/MeanderingProgrammer/render-markdown.nvim",
 }, { confirm = false })
 
 require("solarized").setup({})
@@ -27,6 +28,23 @@ require("snacks").setup({
 require("which-key").setup({ preset = "helix", delay = 300 })
 require("flash").setup({})
 require("gitsigns").setup({})
+-- Markdown drawn in place in normal mode (headings, tables, code blocks, checkboxes); the
+-- cursor's line shows as typed. Plain symbols: Orca's terminal font (SF Mono) has no Nerd Font
+-- icons, which the defaults use.
+require("render-markdown").setup({
+  heading = { icons = {}, sign = false },
+  code = { sign = false, language_icon = false },
+  checkbox = { unchecked = { icon = "[ ] " }, checked = { icon = "[x] " } },
+  link = { enabled = false },
+  callout = {
+    note = { rendered = "Note" },
+    tip = { rendered = "Tip" },
+    important = { rendered = "Important" },
+    warning = { rendered = "Warning" },
+    caution = { rendered = "Caution" },
+  },
+})
+
 -- Typing an opener inserts its closer; typing the closer when it is next steps over it.
 -- Python's triple quotes pair too. check_ts: no pairing inside strings and comments.
 local autopairs = require("nvim-autopairs")

@@ -28,6 +28,7 @@ map("n", "<leader>/", pick("grep"), { desc = "Grep project" })
 map({ "n", "x" }, "<leader>*", pick("grep_word"), { desc = "Grep word / selection" })
 map("n", "<leader>,", pick("buffers"), { desc = "Buffers" })
 map("n", "<leader>'", pick("resume"), { desc = "Resume last picker" })
+map("n", "<leader>e", function() Snacks.explorer() end, { desc = "File tree" })
 
 map("n", "<leader>ff", pick("files"), { desc = "Files" })
 map("n", "<leader>fr", pick("recent", { filter = { cwd = true } }), { desc = "Recent files" })
