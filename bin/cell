@@ -1,0 +1,115 @@
+#!/usr/bin/env -S uv run --script --quiet
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["jupyter_client>=8"]
+# ///
+"""Talk to the kernel `ipy` started for a worktree.
+
+    cell exec  ROOT        run stdin as a cell; prints {"status", "ename", "evalue"}
+    cell vars  ROOT        prints the user namespace as JSON rows
+    cell repr  ROOT NAME   prints a long repr of one variable
+    cell interrupt ROOT    interrupts the running cell
+"""
+
+import ast
+import hashlib
+import json
+import os
+import signal
+import sys
+from pathlib import Path
+
+from jupyter_client import BlockingKernelClient
+
+STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "cells"
+
+# Defined in the kernel on first use; underscore names stay out of the variable list.
+HELPERS = r'''
+def __cells_vars():
+    import json, types
+    ip = get_ipython()
+    hidden = set(ip.user_ns_hidden)
+    rows = []
+    for name, value in list(ip.user_ns.items()):
+        if name.startswith("_") or name in hidden or isinstance(value, types.ModuleType):
+            continue
+        shape = getattr(value, "shape", None)
+        if isinstance(shape, tuple):
+            size = " x ".join(map(str, shape))
+        else:
+            try:
+                size = str(len(value))
+            except Exception:
+                size = ""
+        try:
+            summary = " ".join(repr(value).split())[:200]
+        except Exception as e:
+            summary = f"<repr failed: {e}>"
+        rows.append({"name": name, "type": type(value).__name__, "size": size, "summary": summary})
+    return json.dumps(rows)
+
+def __cells_repr(name):
+    import pprint
+    value = get_ipython().user_ns[name]
+    to_string = getattr(value, "to_string", None)
+    if callable(to_string):
+        try:
+            return to_string(max_rows=200, max_cols=30)
+        except TypeError:
+            pass
+    return pprint.pformat(value, width=100)[:50_000]
+'''
+
+
+def key(root: str) -> str:
+    return hashlib.sha256(root.encode()).hexdigest()[:16]
+
+
+def connect(root: str) -> BlockingKernelClient:
+    conn = STATE / f"{key(root)}.json"
+    if not conn.exists():
+        raise SystemExit(f"no kernel for {root}: run `ipy` there first")
+    client = BlockingKernelClient(connection_file=str(conn))
+    client.load_connection_file()
+    client.start_channels()
+    client.wait_for_ready(timeout=10)
+    return client
+
+
+def run(client: BlockingKernelClient, code: str, *, silent: bool, expressions: dict | None = None) -> dict:
+    msg_id = client.execute(code, silent=silent, store_history=not silent,
+                            user_expressions=expressions or {}, allow_stdin=False)
+    while True:
+        reply = client.get_shell_msg(timeout=None)
+        if reply["parent_header"].get("msg_id") == msg_id:
+            return reply["content"]
+
+
+def expression(client: BlockingKernelClient, expr: str) -> str:
+    content = run(client, HELPERS, silent=True, expressions={"r": expr})
+    result = content["user_expressions"]["r"]
+    if result["status"] != "ok":
+        raise SystemExit(f"{result['ename']}: {result['evalue']}")
+    return ast.literal_eval(result["data"]["text/plain"])
+
+
+def main() -> None:
+    command, root, *rest = sys.argv[1:]
+    if command == "interrupt":
+        pid = int((STATE / f"{key(root)}.pid").read_text())
+        os.kill(pid, signal.SIGINT)
+        return
+    client = connect(root)
+    if command == "exec":
+        content = run(client, sys.stdin.read(), silent=False)
+        print(json.dumps({k: content.get(k) for k in ("status", "ename", "evalue")}))
+    elif command == "vars":
+        print(expression(client, "__cells_vars()"))
+    elif command == "repr":
+        print(expression(client, f"__cells_repr({rest[0]!r})"))
+    else:
+        raise SystemExit(f"unknown command {command!r}; see the docstring")
+
+
+if __name__ == "__main__":
+    main()

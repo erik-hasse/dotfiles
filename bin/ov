@@ -38,7 +38,7 @@ if ! alive "$sock"; then
     cd "$root"
     exec nvim "${specs[@]/%:*/}"
   fi
-  # Typed in, never `exec nvim`: Orca runs the shell as a child of login(1), and after an
+  # ##OrcaExec Typed in, never `exec nvim`: Orca runs the shell as a child of login(1), and after an
   # `exec` the program is left outside the terminal's foreground process group, so it cannot
   # set raw mode and the keys typed are echoed as text instead of reaching it (Orca 1.4).
   term=$(orca terminal create --worktree "path:$root" --title nvim --focus --json |

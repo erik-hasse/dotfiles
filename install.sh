@@ -27,6 +27,10 @@ link dircolors       ~/.dircolors
 link karabiner       ~/.config/karabiner
 link bin/ov          ~/.local/bin/ov
 link bin/ov          ~/.local/bin/v
+link bin/ipy         ~/.local/bin/ipy
+link bin/cell        ~/.local/bin/cell
+link ipython/ipython_config.py        ~/.ipython/profile_default/ipython_config.py
+link jupyter/jupyter_console_config.py ~/.jupyter/jupyter_console_config.py
 
 # With ZDOTDIR set, zsh no longer reads these.
 for f in ~/.zshrc ~/.zprofile; do
