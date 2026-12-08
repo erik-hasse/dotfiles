@@ -87,7 +87,7 @@ function M.start_console()
   vim.system({ "orca", "terminal", "split", "--terminal", handle, "--direction", "horizontal", "--json" },
     { text = true }, function(res)
       local ok, out = pcall(vim.json.decode, res.stdout or "")
-      local term = ok and out.result and (out.result.terminal or out.result).handle
+      local term = ok and out.result and out.result.split and out.result.split.handle
       if not term then
         vim.schedule(function() notify("could not split the pane: " .. (res.stderr or ""), vim.log.levels.ERROR) end)
         return

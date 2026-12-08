@@ -16,7 +16,9 @@ vim.cmd.colorscheme("solarized")
 require("snacks").setup({
   picker = { enabled = true },
   input = { enabled = true },
-  notifier = { enabled = true },
+  -- ASCII icons: nvim and Orca's terminal disagree on the width of symbols like ⚠, which
+  -- garbles the line after them.
+  notifier = { enabled = true, icons = { error = "E", warn = "W", info = "I", debug = "D", trace = "T" } },
   bigfile = { enabled = true },
   words = { enabled = true },
 })
