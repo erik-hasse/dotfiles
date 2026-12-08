@@ -265,23 +265,23 @@ local function show_stop()
     vim.bo[tour.buf].filetype = "markdown"
   end
   vim.api.nvim_buf_set_lines(tour.buf, 0, -1, false, text)
-  local height = 0
-  for _, line in ipairs(text) do
-    height = height + math.max(1, math.ceil(vim.fn.strdisplaywidth(line) / width))
-  end
   local cfg = {
-    relative = "editor", anchor = "NE", row = 1, col = vim.o.columns - 1, width = width,
-    height = math.min(height, math.floor(vim.o.lines / 2)), border = "rounded", focusable = true,
+    relative = "editor", anchor = "NE", row = 1, col = vim.o.columns - 1, width = width, height = 1,
+    border = "rounded", focusable = true,
     title = " " .. (tour.title or "tour") .. " ", title_pos = "left",
-    footer = " Space v c comment · ]r next · [r prev · Space v T stops · Space v q end ", footer_pos = "right",
+    footer = " ]r [r · Space v: c comment, T stops, q end ", footer_pos = "right",
   }
   if tour.win and vim.api.nvim_win_is_valid(tour.win) then
     vim.api.nvim_win_set_config(tour.win, cfg)
   else
-    tour.win = vim.api.nvim_open_win(tour.buf, false, cfg)
+    tour.win = vim.api.nvim_open_win(tour.buf, false, vim.tbl_extend("force", cfg, { style = "minimal" }))
     vim.wo[tour.win].wrap = true
     vim.wo[tour.win].linebreak = true
   end
+  -- Measure after wrapping, so linebreak and the window's real text width are counted.
+  local height = vim.api.nvim_win_text_height(tour.win, {}).all
+  vim.api.nvim_win_set_height(tour.win, math.min(height, math.floor(vim.o.lines / 2)))
+  vim.api.nvim_win_call(tour.win, function() vim.cmd("normal! gg") end)
 end
 
 function M.tour_start()
