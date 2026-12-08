@@ -3,9 +3,8 @@
 macOS: zsh, Neovim, git.
 
 ```sh
-./install.sh                 # symlink into $HOME
+./install.sh                 # symlink into $HOME, clone fzf-tab
 brew bundle --file Brewfile  # tools the configs use
-git clone --depth 1 https://github.com/Aloxaf/fzf-tab ~/.local/share/zsh/plugins/fzf-tab
 ```
 
 - `zsh/`: `~/.config/zsh` (`~/.zshenv` sets `ZDOTDIR`). Put machine-specific settings in

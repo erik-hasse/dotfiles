@@ -8,7 +8,7 @@
 [core]
 	editor = nvim
 [merge]
-	tool = nvim -d
+	tool = nvimdiff
 [color]
 	ui = true
 [alias]

@@ -38,4 +38,7 @@ for f in ~/.zshrc ~/.zprofile; do
   [[ -e $f && ! -L $f ]] && mv $f $f.pre-dotfiles && print "moved unused $f to $f.pre-dotfiles"
 done
 
+fzf_tab=~/.local/share/zsh/plugins/fzf-tab
+[[ -d $fzf_tab ]] || git clone --depth 1 https://github.com/Aloxaf/fzf-tab $fzf_tab
+
 print "Install tools with: brew bundle --file $repo/Brewfile"

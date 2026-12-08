@@ -31,23 +31,47 @@ local function cell_range()
   return start, stop - 1
 end
 
-local function send(lines)
-  local code = table.concat(lines, "\n")
-  if not code:match("%S") then
+-- Cells run one at a time, in the order sent. As in Jupyter, an error drops the cells queued
+-- behind it.
+local queue, running = {}, false
+
+local function drop_queue(why)
+  if #queue > 0 then
+    notify(("%s: skipped %d queued cell(s)"):format(why, #queue), vim.log.levels.WARN)
+  end
+  queue = {}
+end
+
+local function pump()
+  if running or #queue == 0 then
     return
   end
+  running = true
+  local code = table.remove(queue, 1)
   vim.system({ "cell", "exec", root() }, { stdin = code .. "\n", text = true }, function(res)
     vim.schedule(function()
+      running = false
       if res.code ~= 0 then
         notify(vim.trim(res.stderr ~= "" and res.stderr or res.stdout), vim.log.levels.WARN)
+        drop_queue("cell failed")
         return
       end
       local ok, reply = pcall(vim.json.decode, res.stdout)
       if ok and reply.status == "error" then
         notify(("%s: %s"):format(reply.ename, reply.evalue), vim.log.levels.ERROR)
+        drop_queue(reply.ename)
       end
+      pump()
     end)
   end)
+end
+
+local function send(lines)
+  local code = table.concat(lines, "\n")
+  if code:match("%S") then
+    table.insert(queue, code)
+    pump()
+  end
 end
 
 function M.run_cell(move_next)
@@ -72,6 +96,10 @@ function M.run_line()
 end
 
 function M.jump(dir)
+  if vim.wo.diff then
+    vim.cmd("normal! " .. vim.v.count1 .. (dir > 0 and "]c" or "[c"))
+    return
+  end
   local flags = dir > 0 and "W" or "bW"
   if vim.fn.search(MARKER_RE, flags) == 0 then
     vim.cmd(dir > 0 and "normal! G" or "normal! gg")
@@ -93,17 +121,30 @@ function M.start_console()
 end
 
 function M.interrupt()
+  drop_queue("interrupted")
   vim.system({ "cell", "interrupt", root() })
 end
 
+-- The variable list and previews wait for the kernel, which is busy while a cell runs.
+local function ask(args, timeout_ms)
+  local res = vim.system(vim.list_extend({ "cell" }, args), { text = true }):wait(timeout_ms)
+  if res.code == 0 then
+    return res.stdout
+  end
+  if res.signal ~= 0 or res.code == 124 then
+    return nil, "the kernel is busy: wait for the running cell, or interrupt it (<leader>ri)"
+  end
+  return nil, vim.trim(res.stderr)
+end
+
 function M.variables()
-  local res = vim.system({ "cell", "vars", root() }, { text = true }):wait()
-  if res.code ~= 0 then
-    notify(vim.trim(res.stderr), vim.log.levels.WARN)
+  local out, err = ask({ "vars", root() }, 3000)
+  if not out then
+    notify(err, vim.log.levels.WARN)
     return
   end
   local items = {}
-  for _, row in ipairs(vim.json.decode(res.stdout)) do
+  for _, row in ipairs(vim.json.decode(out)) do
     row.text = row.name
     table.insert(items, row)
   end
@@ -123,8 +164,8 @@ function M.variables()
     preview = function(ctx)
       local name = ctx.item.name
       if not cache[name] then
-        local r = vim.system({ "cell", "repr", root(), name }, { text = true }):wait()
-        cache[name] = vim.split(r.code == 0 and r.stdout or r.stderr, "\n")
+        local text, rerr = ask({ "repr", root(), name }, 3000)
+        cache[name] = vim.split(text or rerr, "\n")
       end
       ctx.preview:reset()
       ctx.preview:set_lines(cache[name])

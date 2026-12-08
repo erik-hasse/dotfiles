@@ -7,7 +7,19 @@ set -euo pipefail
 state=${XDG_STATE_HOME:-$HOME/.local/state}/nvim/sock
 mode=${0:t}
 
-alive() { nvim --server "$1" --remote-expr 1 >/dev/null 2>&1 }
+# A remote call blocks while nvim waits at a prompt ("Press ENTER", a confirm): give up after 3 s.
+remote() {
+  nvim --server "$1" --remote-expr "$2" >/dev/null 2>&1 &
+  local pid=$!
+  for _ in {1..30}; do
+    kill -0 $pid 2>/dev/null || { wait $pid; return }
+    sleep 0.1
+  done
+  kill $pid 2>/dev/null || true
+  return 124
+}
+
+alive() { remote "$1" 1 }
 
 key_for() { printf %s "$1" | shasum -a 256 | cut -c1-16 }
 
@@ -17,14 +29,20 @@ root_of() {
   git -C "$dir" rev-parse --show-toplevel 2>/dev/null
 }
 
-open_in() {
-  local sock=$1 spec=$2
-  local file=${spec%%:*} rest= line=0 col=1
+# Sets file (absolute), line (0 for none) and col from path[:line[:col]].
+parse() {
+  local spec=$1 rest=
+  file=${${spec%%:*}:A} line=0 col=1
   [[ $spec == *:* ]] && rest=${spec#*:}
   [[ -n $rest ]] && line=${rest%%:*}
   [[ $rest == *:* ]] && col=${rest#*:}
-  file=${file:A}
-  nvim --server "$sock" --remote-expr "v:lua.OrcaOpen('${file//\'/\'\'}', $line, $col)" >/dev/null
+  return 0
+}
+
+open_in() {
+  parse "$2"
+  remote "$1" "v:lua.OrcaOpen('${file//\'/\'\'}', $line, $col)" ||
+    { print -u2 "ov: the nvim for $root does not answer (waiting at a prompt?)"; exit 1 }
 }
 
 specs=("$@")
@@ -35,27 +53,28 @@ sock=$state/$key.sock
 
 if ! alive "$sock"; then
   if [[ $mode == v ]]; then
+    # Paths resolve against the caller's directory before the cd; the first one's line applies.
+    args=()
+    for spec in "${specs[@]}"; do parse "$spec"; args+=("$file"); done
+    (( ${#specs} )) && parse "${specs[1]}" && (( line > 0 )) && args=("+call cursor($line, $col)" "${args[@]}")
     cd "$root"
-    exec nvim "${specs[@]/%:*/}"
+    NVIM_WORKTREE_OWNER=1 exec nvim "${args[@]}"
   fi
-  # ##OrcaExec Typed in, never `exec nvim`: Orca runs the shell as a child of login(1), and after an
-  # `exec` the program is left outside the terminal's foreground process group, so it cannot
-  # set raw mode and the keys typed are echoed as text instead of reaching it (Orca 1.4).
-  term=$(orca terminal create --worktree "path:$root" --title nvim --focus --json |
-    python3 -c 'import json,sys; print(json.load(sys.stdin)["result"]["terminal"]["handle"])')
+  # ##OrcaExec nvim is typed into the new tab's shell once its prompt shows: `orca terminal create`
+  # gives a shell, and text sent before the prompt gets scrambled.
+  term=$(orca terminal create --worktree "path:$root" --title nvim --focus --json | jq -r .result.terminal.handle)
   for _ in {1..50}; do
     orca terminal show --terminal "$term" --json 2>/dev/null |
-      python3 -c 'import json,sys; r=json.load(sys.stdin)["result"]; sys.exit(0 if (r.get("terminal") or r).get("preview","").strip() else 1)' && break
+      jq -e '(.result.terminal // .result).preview // "" | test("\\S")' >/dev/null && break
     sleep 0.2
   done
   orca terminal send --terminal "$term" --text " nvim" --enter >/dev/null
   for _ in {1..75}; do alive "$sock" && break; sleep 0.2; done
   if ! alive "$sock"; then
-    spec=${specs[1]:-}
-    if [[ -n $spec ]]; then
-      file=${spec%%:*} rest= line=
-      [[ $spec == *:* ]] && rest=${spec#*:} && line=${rest%%:*}
-      orca file open "${file:A}" --worktree "path:$root" ${line:+--line $line} --focus >/dev/null
+    if (( ${#specs} )); then
+      parse "${specs[1]}"
+      at=(); (( line > 0 )) && at=(--line $line)
+      orca file open "$file" --worktree "path:$root" "${at[@]}" --focus >/dev/null
     fi
     print -u2 "ov: nvim in $root did not start; opened in Orca's editor instead."
     exit 1

@@ -11,7 +11,7 @@ export LESS_TERMCAP_us=$'\E[36m'     # man: emphasis, cyan
 export LESS_TERMCAP_so=$'\E[07;33m'  # less: search hits
 export LESS_TERMCAP_me=$'\E[0m' LESS_TERMCAP_ue=$'\E[0m' LESS_TERMCAP_se=$'\E[0m'
 
-eval "$(gdircolors ~/.dircolors)"
+(( $+commands[gdircolors] )) && eval "$(gdircolors ~/.dircolors)"
 
 [[ -t 0 ]] && stty stop undef
 unsetopt beep flow_control

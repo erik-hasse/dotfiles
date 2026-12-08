@@ -2,7 +2,8 @@
 -- socket named after the worktree root and records its Orca terminal handle beside it, so
 -- `ov` and `v` (~/.local/bin) can open files in it and switch Orca to its tab. Its buffers are
 -- saved as a session on exit and restored on the next start without file arguments, so `:wq`
--- loses nothing.
+-- loses nothing. An nvim started with files (git's editor, zsh's edit-command-line) is not the
+-- worktree's: it would save its one file over the session. `v` marks the one it starts.
 local M = {}
 
 local function worktree_root()
@@ -35,11 +36,14 @@ local function socket_alive(path)
   return false
 end
 
+local claim = vim.fn.argc() == 0 or vim.env.NVIM_WORKTREE_OWNER == "1"
+vim.env.NVIM_WORKTREE_OWNER = nil
+
 local owner = false
-if vim.uv.fs_stat(sock) and not socket_alive(sock) then
+if claim and vim.uv.fs_stat(sock) and not socket_alive(sock) then
   os.remove(sock)
 end
-if not vim.uv.fs_stat(sock) then
+if claim and not vim.uv.fs_stat(sock) then
   owner = pcall(vim.fn.serverstart, sock)
 end
 
@@ -47,6 +51,8 @@ if owner then
   local handle = vim.env.ORCA_TERMINAL_HANDLE
   if handle then
     vim.fn.writefile({ handle }, handle_file)
+  else
+    os.remove(handle_file)
   end
   vim.api.nvim_create_autocmd("VimLeavePre", {
     callback = function()

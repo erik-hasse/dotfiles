@@ -16,6 +16,7 @@ import ast
 import hashlib
 import json
 import os
+import queue
 import sys
 from pathlib import Path
 
@@ -26,7 +27,10 @@ STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "
 # Defined in the kernel on first use; underscore names stay out of the variable list.
 HELPERS = r'''
 def __cells_vars():
-    import json, types
+    import json, reprlib, types
+    short = reprlib.Repr()
+    short.maxstring = short.maxother = 200
+    short.maxlist = short.maxtuple = short.maxset = short.maxdict = 20
     ip = get_ipython()
     hidden = set(ip.user_ns_hidden)
     rows = []
@@ -42,14 +46,14 @@ def __cells_vars():
             except Exception:
                 size = ""
         try:
-            summary = " ".join(repr(value).split())[:200]
+            summary = " ".join(short.repr(value).split())[:200]
         except Exception as e:
             summary = f"<repr failed: {e}>"
         rows.append({"name": name, "type": type(value).__name__, "size": size, "summary": summary})
     return json.dumps(rows)
 
 def __cells_repr(name):
-    import pprint
+    import reprlib
     value = get_ipython().user_ns[name]
     to_string = getattr(value, "to_string", None)
     if callable(to_string):
@@ -57,7 +61,13 @@ def __cells_repr(name):
             return to_string(max_rows=200, max_cols=30)
         except TypeError:
             pass
-    return pprint.pformat(value, width=100)[:50_000]
+    # Bounded as it is built: a pformat of a large container would stall the kernel.
+    long = reprlib.Repr()
+    long.maxlevel = 6
+    long.maxlist = long.maxtuple = long.maxset = long.maxfrozenset = long.maxdeque = long.maxdict = 500
+    long.maxstring = long.maxother = 10_000
+    long.indent = 2  # Python 3.12+; older versions ignore it and print one line.
+    return long.repr(value)
 '''
 
 
@@ -75,33 +85,47 @@ def control(client: BlockingKernelClient, msg_type: str, timeout: float) -> dict
             return reply["content"]
 
 
-def connect(root: str, timeout: float | None = 10) -> BlockingKernelClient:
+def dead(root: str) -> SystemExit:
+    return SystemExit(f"the kernel for {root} does not answer: restart it with `ipy`")
+
+
+def alive(client: BlockingKernelClient) -> bool:
+    try:
+        control(client, "kernel_info_request", timeout=3)
+    except queue.Empty:
+        return False
+    return True
+
+
+def connect(root: str) -> BlockingKernelClient:
+    # No wait_for_ready: it asks over the shell channel, which waits behind a running cell.
     conn = STATE / f"{key(root)}.json"
     if not conn.exists():
         raise SystemExit(f"no kernel for {root}: run `ipy` there first")
     client = BlockingKernelClient(connection_file=str(conn))
     client.load_connection_file()
     client.start_channels()
-    if timeout is None:
-        return client
-    try:
-        client.wait_for_ready(timeout=timeout)
-    except RuntimeError:
-        raise SystemExit(f"the kernel for {root} does not answer: restart it with `ipy`") from None
     return client
 
 
-def run(client: BlockingKernelClient, code: str, *, silent: bool, expressions: dict | None = None) -> dict:
+def run(client: BlockingKernelClient, root: str, code: str, *, silent: bool,
+        expressions: dict | None = None) -> dict:
+    """Execute and wait for the reply, however long the cell runs, unless the kernel dies."""
     msg_id = client.execute(code, silent=silent, store_history=not silent,
                             user_expressions=expressions or {}, allow_stdin=False)
     while True:
-        reply = client.get_shell_msg(timeout=None)
+        try:
+            reply = client.get_shell_msg(timeout=5)
+        except queue.Empty:
+            if not alive(client):
+                raise dead(root) from None
+            continue
         if reply["parent_header"].get("msg_id") == msg_id:
             return reply["content"]
 
 
-def expression(client: BlockingKernelClient, expr: str) -> str:
-    content = run(client, HELPERS, silent=True, expressions={"r": expr})
+def expression(client: BlockingKernelClient, root: str, expr: str) -> str:
+    content = run(client, root, HELPERS, silent=True, expressions={"r": expr})
     result = content["user_expressions"]["r"]
     if result["status"] != "ok":
         raise SystemExit(f"{result['ename']}: {result['evalue']}")
@@ -110,21 +134,19 @@ def expression(client: BlockingKernelClient, expr: str) -> str:
 
 def main() -> None:
     command, root, *rest = sys.argv[1:]
+    client = connect(root)
     if command in ("ping", "interrupt"):
-        client = connect(root, timeout=None)
         try:
             control(client, "kernel_info_request" if command == "ping" else "interrupt_request", timeout=3)
-        except Exception:
-            raise SystemExit(f"the kernel for {root} does not answer: restart it with `ipy`") from None
-        return
-    client = connect(root)
-    if command == "exec":
-        content = run(client, sys.stdin.read(), silent=False)
+        except queue.Empty:
+            raise dead(root) from None
+    elif command == "exec":
+        content = run(client, root, sys.stdin.read(), silent=False)
         print(json.dumps({k: content.get(k) for k in ("status", "ename", "evalue")}))
     elif command == "vars":
-        print(expression(client, "__cells_vars()"))
+        print(expression(client, root, "__cells_vars()"))
     elif command == "repr":
-        print(expression(client, f"__cells_repr({rest[0]!r})"))
+        print(expression(client, root, f"__cells_repr({rest[0]!r})"))
     else:
         raise SystemExit(f"unknown command {command!r}; see the docstring")
 
