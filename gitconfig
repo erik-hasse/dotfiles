@@ -23,10 +23,12 @@
 	h = help
 	lol = log --graph --decorate --pretty=oneline --abbrev-commit
 	lola = log --graph --decorate --pretty=oneline --abbrev-commit --all
+  sp = stash show -p
 [grep]
 	lineNumber = true
 [push]
 	default = simple
+	autoSetupRemote = true
 [github]
 	user = erik-hasse
 [filter "lfs"]
@@ -36,3 +38,7 @@
 	process = git-lfs filter-process
 [commit]
 	verbose = true
+[rebase]
+	autosquash = true
+[rerere]
+	enabled = true

@@ -1,0 +1,69 @@
+#!/bin/zsh
+# Open files in the worktree's nvim and show its Orca tab (#WorktreeNvim in ~/.config/nvim).
+#   ov path[:line[:col]] ...   used by agents; starts an nvim tab in the worktree if none is running
+#   v  [path[:line[:col]] ...] used by people; with no nvim running, starts one in this terminal
+set -euo pipefail
+
+state=${XDG_STATE_HOME:-$HOME/.local/state}/nvim/sock
+mode=${0:t}
+
+alive() { nvim --server "$1" --remote-expr 1 >/dev/null 2>&1 }
+
+key_for() { printf %s "$1" | shasum -a 256 | cut -c1-16 }
+
+root_of() {
+  local dir=$1
+  [[ -d $dir ]] || dir=${dir:h}
+  git -C "$dir" rev-parse --show-toplevel 2>/dev/null
+}
+
+open_in() {
+  local sock=$1 spec=$2
+  local file=${spec%%:*} rest= line=0 col=1
+  [[ $spec == *:* ]] && rest=${spec#*:}
+  [[ -n $rest ]] && line=${rest%%:*}
+  [[ $rest == *:* ]] && col=${rest#*:}
+  file=${file:A}
+  nvim --server "$sock" --remote-expr "v:lua.OrcaOpen('${file//\'/\'\'}', $line, $col)" >/dev/null
+}
+
+specs=("$@")
+target=${specs[1]:-$PWD}
+root=$(root_of "${${target%%:*}:A}") || { print -u2 "ov: ${target%%:*} is not inside a git worktree"; exit 1 }
+key=$(key_for "$root")
+sock=$state/$key.sock
+
+if ! alive "$sock"; then
+  if [[ $mode == v ]]; then
+    cd "$root"
+    exec nvim "${specs[@]/%:*/}"
+  fi
+  # Typed in, never `exec nvim`: Orca runs the shell as a child of login(1), and after an
+  # `exec` the program is left outside the terminal's foreground process group, so it cannot
+  # set raw mode and the keys typed are echoed as text instead of reaching it (Orca 1.4).
+  term=$(orca terminal create --worktree "path:$root" --title nvim --focus --json |
+    python3 -c 'import json,sys; print(json.load(sys.stdin)["result"]["terminal"]["handle"])')
+  for _ in {1..50}; do
+    orca terminal show --terminal "$term" --json 2>/dev/null |
+      python3 -c 'import json,sys; r=json.load(sys.stdin)["result"]; sys.exit(0 if (r.get("terminal") or r).get("preview","").strip() else 1)' && break
+    sleep 0.2
+  done
+  orca terminal send --terminal "$term" --text " nvim" --enter >/dev/null
+  for _ in {1..75}; do alive "$sock" && break; sleep 0.2; done
+  if ! alive "$sock"; then
+    spec=${specs[1]:-}
+    if [[ -n $spec ]]; then
+      file=${spec%%:*} rest= line=
+      [[ $spec == *:* ]] && rest=${spec#*:} && line=${rest%%:*}
+      orca file open "${file:A}" --worktree "path:$root" ${line:+--line $line} --focus >/dev/null
+    fi
+    print -u2 "ov: nvim in $root did not start; opened in Orca's editor instead."
+    exit 1
+  fi
+fi
+
+for spec in "${specs[@]}"; do open_in "$sock" "$spec"; done
+
+if [[ -f $state/$key.handle ]]; then
+  orca terminal switch --terminal "$(<$state/$key.handle)" >/dev/null 2>&1 || true
+fi

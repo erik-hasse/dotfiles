@@ -1,0 +1,13 @@
+brew "neovim"
+brew "git"
+brew "git-lfs"
+brew "coreutils"      # gls, gdircolors, nproc
+brew "ripgrep"
+brew "fd"
+brew "fzf"
+brew "tree-sitter-cli"
+brew "uv"
+brew "starship"
+brew "zoxide"
+brew "zsh-autosuggestions"
+brew "zsh-syntax-highlighting"

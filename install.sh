@@ -1,0 +1,36 @@
+#!/bin/zsh
+# Link these dotfiles into $HOME. Safe to rerun: an existing file that is not already the
+# right link is moved to <name>.pre-dotfiles first.
+set -euo pipefail
+repo=${0:A:h}
+
+link() {
+  local src=$repo/$1 dest=$2
+  mkdir -p ${dest:h}
+  if [[ -L $dest && ${dest:A} == ${src:A} ]]; then
+    return
+  fi
+  if [[ -e $dest || -L $dest ]]; then
+    mv $dest $dest.pre-dotfiles
+    print "moved old $dest to $dest.pre-dotfiles"
+  fi
+  ln -s $src $dest
+  print "linked $dest"
+}
+
+link zsh/zshenv      ~/.zshenv
+link zsh             ~/.config/zsh
+link nvim            ~/.config/nvim
+link gitconfig       ~/.gitconfig
+link git/ignore      ~/.config/git/ignore
+link dircolors       ~/.dircolors
+link karabiner       ~/.config/karabiner
+link bin/ov          ~/.local/bin/ov
+link bin/ov          ~/.local/bin/v
+
+# With ZDOTDIR set, zsh no longer reads these.
+for f in ~/.zshrc ~/.zprofile; do
+  [[ -e $f && ! -L $f ]] && mv $f $f.pre-dotfiles && print "moved unused $f to $f.pre-dotfiles"
+done
+
+print "Install tools with: brew bundle --file $repo/Brewfile"

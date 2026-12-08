@@ -1,0 +1,2 @@
+# zsh reads the rest of its config from here.
+export ZDOTDIR=$HOME/.config/zsh
