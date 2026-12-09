@@ -522,6 +522,15 @@ function M.tour_end()
   tour = nil
 end
 
+-- Picks a file in this buffer's topic folder: plans, reports and drafts that agents wrote.
+function M.topic_files()
+  local path = buf_path(0) or (vim.fn.getcwd() .. "/.")
+  local dir = in_work(path) and vim.fs.dirname(path) or topic_dir(path)
+  if dir then
+    Snacks.picker.files({ cwd = dir, title = "Topic: " .. vim.fs.basename(dir) })
+  end
+end
+
 -- The diff of this file against the tour's base (or origin/main), side by side.
 function M.diff()
   require("gitsigns").diffthis(tour and tour.base or "origin/main", { vertical = true })
@@ -554,6 +563,7 @@ map("x", "<leader>vc", function()
   M.comment(math.min(a, b), math.max(a, b))
 end, { desc = "Comment on selection" })
 map("n", "<leader>vv", M.view, { desc = "View or edit the comment here" })
+map("n", "<leader>vf", M.topic_files, { desc = "Files in the topic folder" })
 map("n", "<leader>vr", M.open_review, { desc = "Open review.md" })
 map("n", "<leader>vl", M.list, { desc = "List open comments" })
 map("n", "<leader>vs", function() M.send() end, { desc = "Send comments to Claude" })
