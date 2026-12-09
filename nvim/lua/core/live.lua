@@ -66,6 +66,14 @@ function M.enable(buf)
   vim.bo[buf].autoread = true
   watch(buf, path)
   local group = vim.api.nvim_create_augroup("live_" .. buf, {})
+  -- Live files are read at a glance: wrap long lines at word boundaries, indented under the item.
+  local function wrap()
+    vim.wo.wrap, vim.wo.linebreak, vim.wo.breakindent = true, true, true
+  end
+  if vim.api.nvim_get_current_buf() == buf then
+    wrap()
+  end
+  vim.api.nvim_create_autocmd("BufWinEnter", { group = group, buffer = buf, callback = wrap })
   vim.api.nvim_create_autocmd({ "InsertLeave", "TextChanged" }, {
     group = group, buffer = buf, callback = function() save(buf) end,
   })

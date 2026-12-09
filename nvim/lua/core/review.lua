@@ -367,9 +367,13 @@ function M.send(pick)
   default = default or (#here == 1 and here[1]) or nil
   local message = ("Review comments are ready in %s: work through the open ones."):format(file)
   local function deliver(t)
-    vim.system({ "orca", "terminal", "send", "--terminal", t.handle, "--text", message, "--enter" }, {},
+    -- claude-send posts to the session's inbox socket, falling back to typing into its terminal.
+    vim.system({ "claude-send", t.handle, message }, { text = true },
       vim.schedule_wrap(function(r)
-        vim.notify(r.code == 0 and ("Sent to " .. t.title) or "Send failed", r.code == 0 and nil or vim.log.levels.ERROR)
+        if r.code ~= 0 then
+          return vim.notify("Send failed: " .. (r.stderr or ""), vim.log.levels.ERROR)
+        end
+        vim.notify(("Sent to %s (%s)"):format(t.title, vim.trim(r.stdout or "")))
       end))
   end
   if default and not pick then

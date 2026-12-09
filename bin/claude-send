@@ -1,0 +1,28 @@
+#!/bin/zsh
+# claude-send <orca terminal handle> <text>: posts <text> to the Claude Code session in that Orca
+# terminal through the session's inbox socket, as if typed there, without touching what is typed in
+# its prompt. Needs `crossSessionInbound: "accept"` in ~/.claude/settings.json, because the post
+# comes from outside the session. Falls back to typing into the terminal with `orca terminal send`
+# when no socket is found. Prints "socket" or "terminal" for the route it took.
+set -euo pipefail
+handle=${1:?usage: claude-send <orca terminal handle> <text>}
+text=${2:?usage: claude-send <orca terminal handle> <text>}
+
+# Each running Claude process writes ~/.claude/sessions/<pid>.json with its socket; the process's
+# environment names the Orca terminal it runs in. The newest interactive one in that terminal wins.
+sock= best=0
+for f in ~/.claude/sessions/<->.json(N); do
+  pid=${f:t:r}
+  kill -0 $pid 2>/dev/null || continue
+  [[ " $(ps -E -ww -o command= -p $pid 2>/dev/null) " == *" ORCA_TERMINAL_HANDLE=$handle "* ]] || continue
+  read -r kind started spath < <(jq -r '[.kind // "", .startedAt // 0, .messagingSocketPath // ""] | @tsv' $f) || continue
+  [[ $kind == interactive && -S $spath ]] || continue
+  (( started > best )) && { best=$started; sock=$spath }
+done
+
+if [[ -n $sock ]] && jq -cn --arg t "$text" '{type:"user",message:{role:"user",content:$t}}' | nc -U -w 2 $sock; then
+  print socket
+else
+  orca terminal send --terminal $handle --text " $text" --enter >/dev/null
+  print terminal
+fi
