@@ -7,7 +7,7 @@
 --
 --   comment text
 --
--- tour.json: { "title", "root", "base", "stops": [{ "file", "line", "end"?, "title", "note" }] }
+-- tour.json: { "title", "agent"?, "root", "base", "stops": [{ "file", "line", "end"?, "title", "note" }] }
 local M = {}
 
 local ns = vim.api.nvim_create_namespace("review")
@@ -297,8 +297,10 @@ function M.list()
   Snacks.picker.qflist()
 end
 
--- Tells the Claude session in this worktree that the comments are ready.
-function M.send()
+-- Tells a Claude session that the comments are ready. The default target is the session that wrote
+-- the topic's tour ("agent" in tour.json, an Orca terminal handle), then the only Claude session in
+-- this worktree. `pick` (or no default) asks, listing those first.
+function M.send(pick)
   local file, path = review_file(0)
   if not file or vim.fn.filereadable(file) == 0 then
     vim.notify("No review comments yet", vim.log.levels.WARN)
@@ -310,16 +312,25 @@ function M.send()
     vim.notify("orca terminal list failed", vim.log.levels.ERROR)
     return
   end
+  local author
+  local tour_file = vim.fs.dirname(file) .. "/tour.json"
+  if vim.fn.filereadable(tour_file) == 1 then
+    local tok, t = pcall(vim.json.decode, table.concat(vim.fn.readfile(tour_file), "\n"))
+    author = tok and type(t) == "table" and t.agent or nil
+  end
   local root = root_of(path)
-  local agents, here = {}, {}
+  local agents, default, here = {}, nil, {}
   for _, t in ipairs(data.result.terminals) do
     if t.agentIdentity == "claude" and t.connected then
-      table.insert(agents, t)
-      if t.worktreePath == root then
+      if t.handle == author then
+        default = t
+      elseif t.worktreePath == root then
         table.insert(here, t)
       end
+      table.insert(agents, t)
     end
   end
+  default = default or (#here == 1 and here[1]) or nil
   local message = ("Review comments are ready in %s: work through the open ones."):format(file)
   local function deliver(t)
     vim.system({ "orca", "terminal", "send", "--terminal", t.handle, "--text", message, "--enter" }, {},
@@ -327,13 +338,18 @@ function M.send()
         vim.notify(r.code == 0 and ("Sent to " .. t.title) or "Send failed", r.code == 0 and nil or vim.log.levels.ERROR)
       end))
   end
-  if #here == 1 then
-    return deliver(here[1])
+  if default and not pick then
+    return deliver(default)
   end
-  local choices = #here > 1 and here or agents
-  vim.ui.select(choices, {
+  local function rank(t)
+    return t == default and 0 or (t.worktreePath == root and 1 or 2)
+  end
+  table.sort(agents, function(a, b) return rank(a) < rank(b) end)
+  vim.ui.select(agents, {
     prompt = "Send to which Claude?",
-    format_item = function(t) return ("%s  (%s)"):format(t.title, vim.fs.basename(t.worktreePath)) end,
+    format_item = function(t)
+      return ("%s%s  (%s)"):format(t == default and "★ " or "", t.title, vim.fs.basename(t.worktreePath))
+    end,
   }, function(t)
     if t then
       deliver(t)
@@ -489,7 +505,8 @@ end, { desc = "Comment on selection" })
 map("n", "<leader>vv", M.view, { desc = "View or edit the comment here" })
 map("n", "<leader>vr", M.open_review, { desc = "Open review.md" })
 map("n", "<leader>vl", M.list, { desc = "List open comments" })
-map("n", "<leader>vs", M.send, { desc = "Send comments to Claude" })
+map("n", "<leader>vs", function() M.send() end, { desc = "Send comments to Claude" })
+map("n", "<leader>vS", function() M.send(true) end, { desc = "Send comments to a chosen Claude" })
 map("n", "<leader>vt", M.tour_start, { desc = "Start tour" })
 map("n", "<leader>vT", M.tour_pick, { desc = "Tour stops" })
 map("n", "<leader>vq", M.tour_end, { desc = "End tour" })
