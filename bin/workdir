@@ -2,7 +2,7 @@
 # Print (and create) the shared work folder for a path: ~/work/<repo>/<topic>.
 #   workdir [-n] [PATH] [TOPIC]      -n: print the folder without creating it
 # The repo is the main checkout's folder name, so every worktree of a repo shares ~/work/<repo>.
-# The topic defaults to the branch, without its "erik-" prefix. A path already inside ~/work is
+# The topic defaults to one named earlier for this worktree, else the branch without "erik-". A path already inside ~/work is
 # its own folder.
 # The folder's .worktree file names the worktree it was last used from; `ov` opens the folder's
 # files in that worktree's nvim.
@@ -19,13 +19,26 @@ if [[ $target == $work || $target == $work/* ]]; then
 fi
 common=$(git -C $target rev-parse --path-format=absolute --git-common-dir)
 repo=${${common%/.git}:t}
-topic=${2:-$(git -C $target branch --show-current)}
-topic=${topic#erik-hasse/}  # branches Orca named before its prefix was turned off
-topic=${${topic#erik-}:-detached}
-dir=$work/$repo/${topic//\//-}
+wt=$(git -C $target rev-parse --show-toplevel)
+if [[ -n ${2:-} ]]; then
+  dir=$work/$repo/${2//\//-}
+else
+  # A topic named explicitly earlier (`workdir PATH TOPIC`) recorded this worktree in its marker:
+  # it wins over the branch name. With several, the most recently used.
+  dir=
+  for m in $work/$repo/*/.worktree(N.om); do
+    [[ -L ${m:h} ]] && continue  # an alias folder: its target has the same marker
+    [[ $(<$m) == $wt ]] && { dir=${m:h}; break }
+  done
+  if [[ -z $dir ]]; then
+    topic=$(git -C $target branch --show-current)
+    topic=${topic#erik-hasse/}  # branches Orca named before its prefix was turned off
+    topic=${${topic#erik-}:-detached}
+    dir=$work/$repo/${topic//\//-}
+  fi
+fi
 (( create )) && mkdir -p $dir
 if [[ -d $dir ]]; then
-  wt=$(git -C $target rev-parse --show-toplevel)
   [[ -f $dir/.worktree && $(<$dir/.worktree) == $wt ]] || print -r -- $wt > $dir/.worktree
 fi
 print -r -- $dir

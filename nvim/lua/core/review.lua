@@ -525,8 +525,10 @@ end
 -- Picks a file in this buffer's topic folder: plans, reports and drafts that agents wrote.
 function M.topic_files()
   local path = buf_path(0) or (vim.fn.getcwd() .. "/.")
-  local dir = in_work(path) and vim.fs.dirname(path) or topic_dir(path)
-  if dir then
+  local dir = in_work(path) and vim.fs.dirname(path) or topic_dir(path, true)
+  if dir and vim.fn.isdirectory(dir) == 0 then
+    vim.notify("No topic folder yet: " .. dir)
+  elseif dir then
     Snacks.picker.files({ cwd = dir, title = "Topic: " .. vim.fs.basename(dir) })
   end
 end
