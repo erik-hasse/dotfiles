@@ -32,12 +32,8 @@ link bin/ipy         ~/.local/bin/ipy
 link bin/cell        ~/.local/bin/cell
 link bin/orca-pane   ~/.local/bin/orca-pane
 link bin/workdir     ~/.local/bin/workdir
-link bin/ov-url      ~/.local/bin/ov-url
 link ipython/ipython_config.py        ~/.ipython/profile_default/ipython_config.py
 link jupyter/jupyter_console_config.py ~/.jupyter/jupyter_console_config.py
-
-# ov:// links (clickable paths in agent output) open in the worktree's nvim.
-[[ $OSTYPE == darwin* ]] && $repo/macos/ov-links/build.sh
 
 # With ZDOTDIR set, zsh no longer reads these.
 for f in ~/.zshrc ~/.zprofile; do
