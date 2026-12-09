@@ -1,0 +1,14 @@
+#!/bin/zsh
+# Opens an ov:// link in the worktree's nvim: ov:///abs/path[:line[:col]] (percent-encoded).
+# macOS hands the link to OvLinks.app (macos/ov-links), which runs this; each call is logged to
+# ~/Library/Logs/ov-links.log.
+set -euo pipefail
+export PATH=/opt/homebrew/bin:/usr/local/bin:/Applications/Orca.app/Contents/Resources/bin:$HOME/.local/bin:$PATH
+
+url=${1:?ov-url needs an ov:// link}
+spec=${url#ov://}
+spec=${spec#localhost}
+# Percent-decoding: %XX to the byte it names.
+spec=$(printf '%b' "${spec//\%/\\x}")
+print -r -- "$(date '+%F %T') $url -> $spec"
+exec ov "$spec"
