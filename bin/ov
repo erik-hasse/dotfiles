@@ -57,6 +57,16 @@ fi
 specs=("$@")
 target=${specs[1]:-$PWD}
 root=$(root_of "${${target%%:*}:A}") || { print -u2 "ov: ${target%%:*} is not inside a git worktree"; exit 1 }
+# A topic folder (~/work/<repo>/<topic>) opens in the worktree that workdir recorded for it.
+work=${WORK_HOME:-$HOME/work}
+tpath=${${target%%:*}:A}
+if [[ $tpath == $work/*/*/* || ( -d $tpath && $tpath == $work/*/* ) ]]; then
+  rel=${tpath#$work/}
+  marker=$work/${${(s:/:)rel}[1]}/${${(s:/:)rel}[2]}/.worktree
+  if [[ -f $marker && -d $(<$marker) ]]; then
+    root=$(<$marker)
+  fi
+fi
 key=$(key_for "$root")
 sock=$state/$key.sock
 

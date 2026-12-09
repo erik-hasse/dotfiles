@@ -4,6 +4,8 @@
 # The repo is the main checkout's folder name, so every worktree of a repo shares ~/work/<repo>.
 # The topic defaults to the branch, without an "erik-" prefix. A path already inside ~/work is
 # its own folder.
+# The folder's .worktree file names the worktree it was last used from; `ov` opens the folder's
+# files in that worktree's nvim.
 set -euo pipefail
 create=1
 [[ ${1:-} == -n ]] && { create=0; shift }
@@ -21,4 +23,8 @@ topic=${2:-$(git -C $target branch --show-current)}
 topic=${${topic#erik-}:-detached}
 dir=$work/$repo/${topic//\//-}
 (( create )) && mkdir -p $dir
+if [[ -d $dir ]]; then
+  wt=$(git -C $target rev-parse --show-toplevel)
+  [[ -f $dir/.worktree && $(<$dir/.worktree) == $wt ]] || print -r -- $wt > $dir/.worktree
+fi
 print -r -- $dir
