@@ -47,6 +47,7 @@ end
 
 -- Comments --------------------------------------------------------------------------------------
 
+-- Each block: "## [ ] path:l1[-l2]", quoted lines ("> "), Erik's text, then Claude's reply ("→ ").
 local function parse(file)
   local items = {}
   if vim.fn.filereadable(file) == 0 then
@@ -57,10 +58,25 @@ local function parse(file)
     local mark, rel, l1, l2 = line:match("^## %[([ xX])%] (.-):(%d+)%-?(%d*)%s*$")
     if mark then
       cur = { done = mark ~= " ", file = rel, line = tonumber(l1), ["end"] = tonumber(l2) or tonumber(l1),
-              text = {}, lnum = i }
+              text = {}, quote = {}, reply = {}, lnum = i, last = i }
       table.insert(items, cur)
-    elseif cur and line ~= "" and not line:match("^>") then
-      table.insert(cur.text, line)
+    elseif cur then
+      cur.last = i
+      if #cur.reply > 0 or line:match("^→") then
+        table.insert(cur.reply, line)
+      elseif line:match("^>") and #cur.text == 0 then
+        table.insert(cur.quote, line)
+      elseif line ~= "" or #cur.text > 0 then
+        table.insert(cur.text, line)
+      end
+    end
+  end
+  for _, c in ipairs(items) do
+    while #c.text > 0 and c.text[#c.text] == "" do
+      table.remove(c.text)
+    end
+    while #c.reply > 0 and c.reply[#c.reply] == "" do
+      table.remove(c.reply)
     end
   end
   return items
@@ -128,21 +144,29 @@ local function write_comment(file, path, l1, l2, body)
   vim.fn.writefile(out, file, "a")
 end
 
--- Opens a small editor for the comment: <C-s> or <CR> in normal mode saves, q or <Esc> cancels.
-function M.comment(l1, l2)
-  local file, path = review_file(0)
-  if not file then
-    return
-  end
-  local src = vim.api.nvim_get_current_buf()
+-- A small editor box: <C-s> or <CR> in normal mode saves, q or <Esc> cancels. `reply` shows
+-- read-only under the text.
+local function edit_box(opts)
   local buf = vim.api.nvim_create_buf(false, true)
   vim.bo[buf].filetype = "markdown"
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, opts.lines or {})
+  local reply = opts.reply or {}
+  if #reply > 0 then
+    local virt = { { { "", "" } } }
+    for _, l in ipairs(reply) do
+      table.insert(virt, { { l, "Comment" } })
+    end
+    vim.api.nvim_buf_set_extmark(buf, ns, math.max(0, #(opts.lines or {}) - 1), 0, { virt_lines = virt })
+  end
   local width = math.min(80, vim.o.columns - 4)
   local win = vim.api.nvim_open_win(buf, true, {
-    relative = "cursor", row = 1, col = 0, width = width, height = 6, border = "rounded",
-    title = (" comment on %d%s "):format(l1, l2 > l1 and ("-" .. l2) or ""), title_pos = "left",
-    footer = " <C-s> save · q cancel ", footer_pos = "right",
+    relative = "cursor", row = 1, col = 0, width = width,
+    height = math.min(math.max(6, #(opts.lines or {}) + #reply + 2), math.floor(vim.o.lines / 2)),
+    border = "rounded", title = opts.title, title_pos = "left",
+    footer = opts.footer or " <C-s> save · q cancel ", footer_pos = "right",
   })
+  vim.wo[win].wrap = true
+  vim.wo[win].linebreak = true
   local function close()
     if vim.api.nvim_win_is_valid(win) then
       vim.api.nvim_win_close(win, true)
@@ -152,19 +176,95 @@ function M.comment(l1, l2)
   local function save()
     local body = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
     close()
-    if vim.trim(table.concat(body, "\n")) == "" then
-      return
+    if vim.trim(table.concat(body, "\n")) ~= "" then
+      opts.on_save(body)
     end
-    vim.api.nvim_buf_call(src, function()
-      write_comment(file, path, l1, l2, body)
-    end)
-    M.refresh(src)
   end
   vim.keymap.set({ "n", "i" }, "<C-s>", save, { buffer = buf })
   vim.keymap.set("n", "<CR>", save, { buffer = buf })
   vim.keymap.set("n", "q", close, { buffer = buf })
   vim.keymap.set("n", "<Esc>", close, { buffer = buf })
-  vim.cmd.startinsert()
+  if opts.insert then
+    vim.cmd.startinsert()
+  end
+end
+
+local function range_label(l1, l2)
+  return ("%d%s"):format(l1, l2 > l1 and ("-" .. l2) or "")
+end
+
+function M.comment(l1, l2)
+  local file, path = review_file(0)
+  if not file then
+    return
+  end
+  local src = vim.api.nvim_get_current_buf()
+  edit_box({
+    title = " comment on " .. range_label(l1, l2) .. " ", insert = true,
+    on_save = function(body)
+      vim.api.nvim_buf_call(src, function()
+        write_comment(file, path, l1, l2, body)
+      end)
+      M.refresh(src)
+    end,
+  })
+end
+
+-- Rewrites one block of review.md with new text; reopens it if it was ticked.
+local function rewrite_comment(file, c, body)
+  local lines = vim.fn.readfile(file)
+  local fresh
+  for _, b in ipairs(parse(file)) do
+    if b.file == c.file and b.line == c.line and b["end"] == c["end"] then
+      fresh = b
+    end
+  end
+  if not fresh then
+    vim.notify("That comment is no longer in review.md", vim.log.levels.ERROR)
+    return
+  end
+  local block = { ("## [ ] %s:%s"):format(fresh.file, range_label(fresh.line, fresh["end"])) }
+  vim.list_extend(block, fresh.quote)
+  table.insert(block, "")
+  vim.list_extend(block, body)
+  if #fresh.reply > 0 then
+    vim.list_extend(block, fresh.reply)
+  end
+  table.insert(block, "")
+  local out = vim.list_slice(lines, 1, fresh.lnum - 1)
+  vim.list_extend(out, block)
+  vim.list_extend(out, vim.list_slice(lines, fresh.last + 1))
+  vim.fn.writefile(out, file)
+end
+
+-- Shows the comment on the cursor line, with Claude's reply, and lets Erik edit his text.
+function M.view()
+  local file, path = review_file(0)
+  if not file then
+    return
+  end
+  local rel = relpath(root_of(path), path)
+  local l = vim.fn.line(".")
+  local found
+  for _, c in ipairs(parse(file)) do
+    if c.file == rel and c.line <= l and l <= c["end"] then
+      found = c
+    end
+  end
+  if not found then
+    vim.notify("No comment on this line")
+    return
+  end
+  local src = vim.api.nvim_get_current_buf()
+  edit_box({
+    title = (" %s comment on %s "):format(found.done and "✓" or "▍", range_label(found.line, found["end"])),
+    footer = found.done and " <C-s> save, reopens it · q close " or " <C-s> save · q close ",
+    lines = found.text, reply = found.reply,
+    on_save = function(body)
+      rewrite_comment(file, found, body)
+      M.refresh(src)
+    end,
+  })
 end
 
 function M.open_review()
@@ -386,6 +486,7 @@ map("x", "<leader>vc", function()
   vim.api.nvim_feedkeys(vim.keycode("<Esc>"), "nx", false)
   M.comment(math.min(a, b), math.max(a, b))
 end, { desc = "Comment on selection" })
+map("n", "<leader>vv", M.view, { desc = "View or edit the comment here" })
 map("n", "<leader>vr", M.open_review, { desc = "Open review.md" })
 map("n", "<leader>vl", M.list, { desc = "List open comments" })
 map("n", "<leader>vs", M.send, { desc = "Send comments to Claude" })
