@@ -434,10 +434,13 @@ local function show_stop()
   vim.api.nvim_win_call(tour.win, function() vim.cmd("normal! gg") end)
 end
 
-function M.tour_start()
-  local path = buf_path(0) or (vim.fn.getcwd() .. "/.")
-  local dir = in_work(path) and vim.fs.dirname(path) or topic_dir(path)
-  local file = dir and (dir .. "/tour.json")
+-- Starts the topic's tour, or the tour in `file` (as `ov --tour` does).
+function M.tour_start(file)
+  local path = file or buf_path(0) or (vim.fn.getcwd() .. "/.")
+  if not file then
+    local dir = in_work(path) and vim.fs.dirname(path) or topic_dir(path)
+    file = dir and (dir .. "/tour.json")
+  end
   if not file or vim.fn.filereadable(file) == 0 then
     vim.notify("No tour for this topic: ask Claude for one", vim.log.levels.WARN)
     return
@@ -524,6 +527,20 @@ function M.diff()
   require("gitsigns").diffthis(tour and tour.base or "origin/main", { vertical = true })
 end
 
+-- Called by `ov --tour` over the worktree's socket: leaves any float, then starts the tour.
+function _G.OrcaTour(file)
+  if vim.api.nvim_win_get_config(0).relative ~= "" then
+    for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+      if vim.api.nvim_win_get_config(w).relative == "" then
+        vim.api.nvim_set_current_win(w)
+        break
+      end
+    end
+  end
+  M.tour_start(file)
+  return ""
+end
+
 -- Keys ------------------------------------------------------------------------------------------
 
 local map = vim.keymap.set
@@ -541,7 +558,7 @@ map("n", "<leader>vr", M.open_review, { desc = "Open review.md" })
 map("n", "<leader>vl", M.list, { desc = "List open comments" })
 map("n", "<leader>vs", function() M.send() end, { desc = "Send comments to Claude" })
 map("n", "<leader>vS", function() M.send(true) end, { desc = "Send comments to a chosen Claude" })
-map("n", "<leader>vt", M.tour_start, { desc = "Start tour" })
+map("n", "<leader>vt", function() M.tour_start() end, { desc = "Start tour" })
 map("n", "<leader>vT", M.tour_pick, { desc = "Tour stops" })
 map("n", "<leader>vq", M.tour_end, { desc = "End tour" })
 map("n", "<leader>vd", M.diff, { desc = "Diff against base" })

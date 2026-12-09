@@ -2,6 +2,7 @@
 # Open files in the worktree's nvim and show its Orca tab (#WorktreeNvim in ~/.config/nvim).
 #   ov path[:line[:col]] ...   used by agents; starts an nvim tab in the worktree if none is running
 #   v  [path[:line[:col]] ...] used by people; with no nvim running, starts one in this terminal
+#   ov --tour tour.json        opens the tour's worktree and starts the tour (agents run it after writing one)
 set -euo pipefail
 
 state=${XDG_STATE_HOME:-$HOME/.local/state}/nvim/sock
@@ -45,6 +46,14 @@ open_in() {
     { print -u2 "ov: the nvim for $root does not answer (waiting at a prompt?)"; exit 1 }
 }
 
+tour=
+if [[ ${1:-} == --tour ]]; then
+  tour=${2:?ov --tour needs a tour.json}
+  tour=${tour:A}
+  first=$(jq -r '.root + "/" + .stops[0].file + ":" + ((.stops[0].line // 1) | tostring)' "$tour")
+  set -- "$first"
+fi
+
 specs=("$@")
 target=${specs[1]:-$PWD}
 root=$(root_of "${${target%%:*}:A}") || { print -u2 "ov: ${target%%:*} is not inside a git worktree"; exit 1 }
@@ -57,6 +66,7 @@ if ! alive "$sock"; then
     args=()
     for spec in "${specs[@]}"; do parse "$spec"; args+=("$file"); done
     (( ${#specs} )) && parse "${specs[1]}" && (( line > 0 )) && args=("+call cursor($line, $col)" "${args[@]}")
+    [[ -n $tour ]] && args+=("+lua OrcaTour([[$tour]])")
     cd "$root"
     NVIM_WORKTREE_OWNER=1 exec nvim "${args[@]}"
   fi
@@ -82,6 +92,10 @@ if ! alive "$sock"; then
 fi
 
 for spec in "${specs[@]}"; do open_in "$sock" "$spec"; done
+if [[ -n $tour ]]; then
+  remote "$sock" "v:lua.OrcaTour('${tour//\'/\'\'}')" ||
+    { print -u2 "ov: the nvim for $root does not answer (waiting at a prompt?)"; exit 1 }
+fi
 
 if [[ -f $state/$key.handle ]]; then
   orca terminal switch --terminal "$(<$state/$key.handle)" >/dev/null 2>&1 || true
