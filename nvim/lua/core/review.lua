@@ -144,35 +144,65 @@ local function write_comment(file, path, l1, l2, body)
   vim.fn.writefile(out, file, "a")
 end
 
--- A small editor box: <C-s> or <CR> in normal mode saves, q or <Esc> cancels. `reply` shows
--- read-only under the text.
+-- A small editor box: <C-s> or <CR> in normal mode saves, q or <Esc> cancels. `reply` shows in a
+-- read-only box under it, wrapped; both close together.
 local function edit_box(opts)
   local buf = vim.api.nvim_create_buf(false, true)
   vim.bo[buf].filetype = "markdown"
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, opts.lines or {})
   local reply = opts.reply or {}
-  if #reply > 0 then
-    local virt = { { { "", "" } } }
-    for _, l in ipairs(reply) do
-      table.insert(virt, { { l, "Comment" } })
-    end
-    vim.api.nvim_buf_set_extmark(buf, ns, math.max(0, #(opts.lines or {}) - 1), 0, { virt_lines = virt })
-  end
   local width = math.min(80, vim.o.columns - 4)
-  local win = vim.api.nvim_open_win(buf, true, {
-    relative = "cursor", row = 1, col = 0, width = width,
-    height = math.min(math.max(6, #(opts.lines or {}) + #reply + 2), math.floor(vim.o.lines / 2)),
-    border = "rounded", title = opts.title, title_pos = "left",
-    footer = opts.footer or " <C-s> save · q cancel ", footer_pos = "right",
+  local col = math.max(0, math.min(vim.fn.screencol() - 1, vim.o.columns - width - 2))
+  local function float(b, enter, cfg)
+    cfg = vim.tbl_extend("force", {
+      relative = "editor", row = 0, col = col, width = width, height = 1, border = "rounded",
+      style = "minimal",
+    }, cfg)
+    cfg.title_pos = cfg.title and "left" or nil
+    cfg.footer_pos = cfg.footer and "right" or nil
+    local w = vim.api.nvim_open_win(b, enter, cfg)
+    vim.wo[w].wrap = true
+    vim.wo[w].linebreak = true
+    return w
+  end
+  local win = float(buf, true, {
+    title = opts.title, footer = opts.footer or " <C-s> save · q cancel ",
   })
-  vim.wo[win].wrap = true
-  vim.wo[win].linebreak = true
+  local rwin
+  if #reply > 0 then
+    local rbuf = vim.api.nvim_create_buf(false, true)
+    vim.bo[rbuf].filetype = "markdown"
+    vim.api.nvim_buf_set_lines(rbuf, 0, -1, false, reply)
+    vim.bo[rbuf].modifiable = false
+    rwin = float(rbuf, false, { title = " Claude's reply ", focusable = true })
+    vim.wo[rwin].winhighlight = "Normal:Comment"
+  end
+
+  -- Size both to their wrapped text, then place them below the cursor line, or above it if they
+  -- don't fit there.
+  local avail = vim.o.lines - vim.o.cmdheight - 2
+  local eh = math.max(3, vim.api.nvim_win_text_height(win, {}).all)
+  local rh = rwin and vim.api.nvim_win_text_height(rwin, {}).all or 0
+  local function total() return eh + 2 + (rwin and rh + 2 or 0) end
+  while total() > avail and (rh > 3 or eh > 3) do
+    if rh > 3 then rh = rh - 1 else eh = eh - 1 end
+  end
+  local cur = vim.fn.screenrow()
+  local top = (cur + total() <= avail) and cur or math.max(0, cur - 1 - total())
+  vim.api.nvim_win_set_config(win, { relative = "editor", row = top, col = col, height = eh })
+  if rwin then
+    vim.api.nvim_win_set_config(rwin, { relative = "editor", row = top + eh + 2, col = col, height = rh })
+  end
+
   local function close()
-    if vim.api.nvim_win_is_valid(win) then
-      vim.api.nvim_win_close(win, true)
+    for _, w in ipairs({ win, rwin }) do
+      if w and vim.api.nvim_win_is_valid(w) then
+        vim.api.nvim_win_close(w, true)
+      end
     end
     vim.cmd.stopinsert()
   end
+  vim.api.nvim_create_autocmd("WinClosed", { pattern = tostring(win), once = true, callback = close })
   local function save()
     local body = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
     close()
@@ -184,6 +214,10 @@ local function edit_box(opts)
   vim.keymap.set("n", "<CR>", save, { buffer = buf })
   vim.keymap.set("n", "q", close, { buffer = buf })
   vim.keymap.set("n", "<Esc>", close, { buffer = buf })
+  if rwin then
+    local rbuf = vim.api.nvim_win_get_buf(rwin)
+    vim.keymap.set("n", "q", function() vim.api.nvim_set_current_win(win) end, { buffer = rbuf })
+  end
   if opts.insert then
     vim.cmd.startinsert()
   end
