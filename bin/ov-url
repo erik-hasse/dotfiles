@@ -3,7 +3,7 @@
 # macOS hands the link to OvLinks.app (macos/ov-links), which runs this; each call is logged to
 # ~/Library/Logs/ov-links.log.
 set -euo pipefail
-export PATH=/opt/homebrew/bin:/usr/local/bin:/Applications/Orca.app/Contents/Resources/bin:$HOME/.local/bin:$PATH
+export PATH=/Applications/Orca.app/Contents/Resources/bin:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH
 
 url=${1:?ov-url needs an ov:// link}
 spec=${url#ov://}
