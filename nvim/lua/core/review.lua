@@ -108,6 +108,9 @@ function M.refresh(buf)
       return
     end
     dir = topic_dir(path, true)
+    if not dir then
+      return -- no topic folder yet, so no comments
+    end
     vim.b[buf].review_dir = dir
   end
   local rel = relpath(root_of(path), path)
