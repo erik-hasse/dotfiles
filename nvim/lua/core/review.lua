@@ -31,11 +31,14 @@ local function root_of(path)
   return vim.fs.root(path, ".git") or vim.fs.dirname(path)
 end
 
-local function topic_dir(path, peek)
+-- `quiet` is for background lookups (the marks on BufEnter): a failure there is not an error.
+local function topic_dir(path, peek, quiet)
   local cmd = peek and { "workdir", "-n", vim.fs.dirname(path) } or { "workdir", vim.fs.dirname(path) }
   local res = vim.system(cmd, { text = true }):wait()
   if res.code ~= 0 then
-    vim.notify("workdir: " .. vim.trim(res.stderr or ""), vim.log.levels.ERROR)
+    if not quiet then
+      vim.notify("workdir: " .. vim.trim(res.stderr or ""), vim.log.levels.ERROR)
+    end
     return nil
   end
   return vim.trim(res.stdout)
@@ -104,10 +107,10 @@ function M.refresh(buf)
   local dir = in_work(path) and vim.fs.dirname(path) or vim.b[buf].review_dir
   if not dir then
     -- Only look up the topic folder when the buffer sits in a git repo; cache it per buffer.
-    if not vim.fs.root(path, ".git") then
+    if not vim.fs.root(path, ".git") or path:find("/.git/", 1, true) then
       return
     end
-    dir = topic_dir(path, true)
+    dir = topic_dir(path, true, true)
     if not dir then
       return -- no topic folder yet, so no comments
     end
