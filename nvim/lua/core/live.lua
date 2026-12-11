@@ -55,6 +55,35 @@ local function save(buf)
   b.live_mtime = disk_mtime(path)
 end
 
+-- Opens a markdown link on the current line: the one under the cursor, else the first link to a
+-- local file (a review note on the board), else the first link. Files open in a split beside the
+-- live file; URLs in the browser.
+function M.open_link()
+  local line, col = vim.api.nvim_get_current_line(), vim.fn.col(".")
+  local links = {}
+  for s, target, e in line:gmatch("()%[[^%]]*%]%(([^)%s]+)%)()") do
+    table.insert(links, { s = s, e = e, target = target })
+  end
+  local pick
+  for _, l in ipairs(links) do
+    if col >= l.s and col < l.e then
+      pick = l
+    end
+  end
+  for _, l in ipairs(links) do
+    pick = pick or (l.target:sub(1, 1) == "/" and l or nil)
+  end
+  pick = pick or links[1]
+  if not pick then
+    return
+  end
+  if pick.target:match("^%a[%w+.-]*://") then
+    vim.ui.open(pick.target)
+  else
+    vim.cmd("vsplit " .. vim.fn.fnameescape(vim.fn.expand(pick.target)))
+  end
+end
+
 function M.enable(buf)
   buf = buf or vim.api.nvim_get_current_buf()
   if vim.b[buf].live then
@@ -74,6 +103,7 @@ function M.enable(buf)
     wrap()
   end
   vim.api.nvim_create_autocmd("BufWinEnter", { group = group, buffer = buf, callback = wrap })
+  vim.keymap.set("n", "<CR>", M.open_link, { buffer = buf, desc = "Open the review or link on this line" })
   vim.api.nvim_create_autocmd({ "InsertLeave", "TextChanged" }, {
     group = group, buffer = buf, callback = function() save(buf) end,
   })
