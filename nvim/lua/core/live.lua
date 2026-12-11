@@ -84,6 +84,29 @@ function M.open_link()
   end
 end
 
+-- Opens a chat with the agent that wrote the review for the PR on this line (the first PR link; a
+-- stack shares one), in a new Orca terminal tab beside this one. `pr-chat` resumes that session.
+function M.chat()
+  local url = vim.api.nvim_get_current_line():match("(https://github%.com/[^)%s]+/pull/%d+)")
+  if not url then
+    return vim.notify("No PR on this line")
+  end
+  vim.system({ "pr-chat", "--check", url }, { text = true }, vim.schedule_wrap(function(r)
+    if r.code ~= 0 then
+      return vim.notify(vim.trim(r.stderr or "pr-chat failed"), vim.log.levels.WARN)
+    end
+    local name = (url:match("/([^/]+)/pull/") or "") .. "#" .. (url:match("(%d+)$") or "")
+    vim.system({
+      "orca", "terminal", "create", "--worktree", "path:" .. vim.fs.normalize(vim.env.WORK_HOME or "~/work"), "--title", "chat " .. name,
+      "--command", " pr-chat " .. url, "--focus", "--json",
+    }, { text = true }, vim.schedule_wrap(function(o)
+      if o.code ~= 0 then
+        vim.notify("orca terminal create failed: " .. vim.trim(o.stderr or ""), vim.log.levels.ERROR)
+      end
+    end))
+  end))
+end
+
 function M.enable(buf)
   buf = buf or vim.api.nvim_get_current_buf()
   if vim.b[buf].live then
@@ -104,6 +127,7 @@ function M.enable(buf)
   end
   vim.api.nvim_create_autocmd("BufWinEnter", { group = group, buffer = buf, callback = wrap })
   vim.keymap.set("n", "<CR>", M.open_link, { buffer = buf, desc = "Open the review or link on this line" })
+  vim.keymap.set("n", "<leader>va", M.chat, { buffer = buf, desc = "Chat with this line's review agent" })
   vim.api.nvim_create_autocmd({ "InsertLeave", "TextChanged" }, {
     group = group, buffer = buf, callback = function() save(buf) end,
   })
