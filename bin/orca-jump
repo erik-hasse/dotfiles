@@ -1,0 +1,30 @@
+#!/bin/zsh
+# orca-jump <target>: switch Orca to a known terminal. Bound in Orca through karabiner/karabiner.json.
+#   board      the terminal where BOARD.md is open in nvim, else a new tab with it (Cmd-Caps-B)
+#   <name>     an agent that registered its Orca terminal handle in $WORK_HOME/.jump/<name>
+#              (pm: Cmd-Caps-M, tooling: Cmd-Caps-N). Agents write that file when their session
+#              starts, so a restart in a new terminal stays reachable.
+set -euo pipefail
+export PATH="$HOME/.local/bin:/opt/homebrew/bin:/Applications/Orca.app/Contents/Resources/bin:/usr/bin:/bin:$PATH"  # Karabiner runs this with a bare PATH
+work=${WORK_HOME:-$HOME/work}
+target=${1:?usage: orca-jump board|<agent name>}
+
+notify() { osascript -e "display notification \"$1\" with title \"orca-jump\""; }
+
+if [[ $target == board ]]; then
+  handle=$(orca terminal list --json | jq -r '[.result.terminals[] | select((.title // "") | startswith("BOARD.md"))][0].handle // empty')
+  if [[ -n $handle ]]; then
+    orca terminal switch --terminal "$handle" --json >/dev/null
+  else
+    orca terminal create --worktree "path:$work" --title board --command " nvim $work/pm/BOARD.md" --focus --json >/dev/null
+  fi
+  exit 0
+fi
+
+file=$work/.jump/$target
+[[ -s $file ]] || { notify "No terminal registered as $target"; exit 1 }
+handle=$(<$file)
+if ! orca terminal switch --terminal "$handle" --json >/dev/null 2>&1; then
+  notify "The $target terminal is gone; start it again and it registers itself"
+  exit 1
+fi

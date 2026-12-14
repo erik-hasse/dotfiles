@@ -110,7 +110,7 @@
             ]
           },
           {
-            "description": "Orca: Cmd-Caps-B (Cmd-Control-B) shows the PM board (bin/board)",
+            "description": "Orca: Cmd-Caps-B board, Cmd-Caps-M PM agent, Cmd-Caps-N tooling agent (bin/orca-jump)",
             "manipulators": [
               {
                 "type": "basic",
@@ -133,7 +133,57 @@
                 },
                 "to": [
                   {
-                    "shell_command": "/Users/erik/.local/bin/board"
+                    "shell_command": "/Users/erik/.local/bin/orca-jump board"
+                  }
+                ]
+              },
+              {
+                "type": "basic",
+                "conditions": [
+                  {
+                    "type": "frontmost_application_if",
+                    "bundle_identifiers": [
+                      "^com\\.stablyai\\.orca$"
+                    ]
+                  }
+                ],
+                "from": {
+                  "key_code": "m",
+                  "modifiers": {
+                    "mandatory": [
+                      "command",
+                      "control"
+                    ]
+                  }
+                },
+                "to": [
+                  {
+                    "shell_command": "/Users/erik/.local/bin/orca-jump pm"
+                  }
+                ]
+              },
+              {
+                "type": "basic",
+                "conditions": [
+                  {
+                    "type": "frontmost_application_if",
+                    "bundle_identifiers": [
+                      "^com\\.stablyai\\.orca$"
+                    ]
+                  }
+                ],
+                "from": {
+                  "key_code": "n",
+                  "modifiers": {
+                    "mandatory": [
+                      "command",
+                      "control"
+                    ]
+                  }
+                },
+                "to": [
+                  {
+                    "shell_command": "/Users/erik/.local/bin/orca-jump tooling"
                   }
                 ]
               }
