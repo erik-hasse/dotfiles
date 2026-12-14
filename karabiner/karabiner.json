@@ -108,6 +108,36 @@
                 "type": "basic"
               }
             ]
+          },
+          {
+            "description": "Orca: Ctrl-Option-B shows the PM board (bin/board)",
+            "manipulators": [
+              {
+                "type": "basic",
+                "conditions": [
+                  {
+                    "type": "frontmost_application_if",
+                    "bundle_identifiers": [
+                      "^com\\.stablyai\\.orca$"
+                    ]
+                  }
+                ],
+                "from": {
+                  "key_code": "b",
+                  "modifiers": {
+                    "mandatory": [
+                      "left_control",
+                      "left_option"
+                    ]
+                  }
+                },
+                "to": [
+                  {
+                    "shell_command": "/Users/erik/.local/bin/board"
+                  }
+                ]
+              }
+            ]
           }
         ]
       },
