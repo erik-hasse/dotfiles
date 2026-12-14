@@ -24,6 +24,9 @@ require("snacks").setup({
   notifier = { enabled = true, icons = { error = "E", warn = "W", info = "I", debug = "D", trace = "T" } },
   bigfile = { enabled = true },
   words = { enabled = true },
+  -- Opaque notifications: with Snacks' default winblend = 5, Orca's terminal draws the text under
+  -- the popup in its blank cells, so a message reads as letters interleaved with the code behind it.
+  styles = { notification = { wo = { winblend = 0 } } },
 })
 
 require("which-key").setup({ preset = "helix", delay = 300 })
