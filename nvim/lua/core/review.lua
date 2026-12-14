@@ -15,6 +15,7 @@ local M = {}
 
 local ns = vim.api.nvim_create_namespace("review")
 local tour_ns = vim.api.nvim_create_namespace("review_tour")
+local tour -- the running tour, if any (Tours, below)
 local WORK = vim.fs.normalize(vim.env.WORK_HOME or "~/work")
 
 local function in_work(path)
@@ -438,9 +439,11 @@ local function pick_agent(file, path, pick, cb)
     vim.notify("orca terminal list failed", vim.log.levels.ERROR)
     return
   end
-  local author
+  -- The running tour names its author; that beats a tour.json next to review.md, which may be
+  -- missing when the tour lives in another topic folder.
+  local author = tour and tour.agent or nil
   local tour_file = vim.fs.dirname(file) .. "/tour.json"
-  if vim.fn.filereadable(tour_file) == 1 then
+  if not author and vim.fn.filereadable(tour_file) == 1 then
     local tok, t = pcall(vim.json.decode, table.concat(vim.fn.readfile(tour_file), "\n"))
     author = tok and type(t) == "table" and t.agent or nil
   end
@@ -467,7 +470,9 @@ local function pick_agent(file, path, pick, cb)
   vim.ui.select(agents, {
     prompt = "Send to which Claude?",
     format_item = function(t)
-      return ("%s%s  (%s)"):format(t == default and "★ " or "", t.title, vim.fs.basename(t.worktreePath))
+      -- A Claude with its prompt open in an editor takes the editor's title; name it plainly.
+      local title = (t.title or ""):find("claude%-prompt%-") and "Claude (prompt editor open)" or t.title
+      return ("%s%s  (%s)"):format(t == default and "★ " or "", vim.fs.basename(t.worktreePath), title)
     end,
   }, function(t)
     if t then
@@ -669,7 +674,7 @@ end
 
 -- Tours -----------------------------------------------------------------------------------------
 
-local tour -- { title, root, base, stops, i, win, buf, code_win, saved_wrap }
+-- tour: { title, root, base, stops, i, agent, win, buf, code_win, saved_wrap } (declared at the top)
 
 -- The tour note sits in its own split on the right, not a float, so it never covers the code it
 -- talks about. Long code lines wrap in the code window while the tour runs.
@@ -730,7 +735,8 @@ function M.tour_start(file)
     return
   end
   M.tour_end()
-  tour = { title = data.title, root = data.root or root_of(path), base = data.base, stops = data.stops, i = 1 }
+  tour = { title = data.title, root = data.root or root_of(path), base = data.base, stops = data.stops, i = 1,
+           agent = data.agent }
   if tour.base then
     -- Signs show what changed against the base, not against the index.
     pcall(require("gitsigns").change_base, tour.base, true)
