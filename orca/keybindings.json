@@ -2,7 +2,10 @@
   "version": 1,
   "keybindings": {
     "tab.selectByIndex": "Mod+1",
-    "workspace.selectByIndex": "Ctrl+1"
+    "workspace.selectByIndex": "Ctrl+1",
+    "tab.newBrowser": "",
+    "tab.newMarkdown": "",
+    "workspace.create": "Mod+N"
   },
   "platforms": {
     "darwin": {},
