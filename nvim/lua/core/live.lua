@@ -86,7 +86,8 @@ end
 
 -- Opens the review agent for the PR on this line (the first PR link; a stack shares one agent):
 -- `pr-open` checks the PR out in an Orca worktree and resumes the agent that wrote its review there,
--- in a new tab, or switches to that tab if it is still open.
+-- in a new tab, or switches to that tab if it is still open. For Erik's own PR it switches to the
+-- worker whose worktree links the PR (Orca "Linked work").
 function M.chat()
   local url = vim.api.nvim_get_current_line():match("(https://github%.com/[^)%s]+/pull/%d+)")
   if not url then
@@ -121,7 +122,7 @@ function M.enable(buf)
   end
   vim.api.nvim_create_autocmd("BufWinEnter", { group = group, buffer = buf, callback = wrap })
   vim.keymap.set("n", "<CR>", M.open_link, { buffer = buf, desc = "Open the review or link on this line" })
-  vim.keymap.set("n", "<leader>va", M.chat, { buffer = buf, desc = "Open the review agent for this line's PR" })
+  vim.keymap.set("n", "<leader>va", M.chat, { buffer = buf, desc = "Open the agent for this line's PR" })
   vim.api.nvim_create_autocmd({ "InsertLeave", "TextChanged" }, {
     group = group, buffer = buf, callback = function() save(buf) end,
   })
