@@ -669,12 +669,21 @@ end
 
 -- Tours -----------------------------------------------------------------------------------------
 
-local tour -- { title, root, base, stops, i, win, buf }
+local tour -- { title, root, base, stops, i, win, buf, code_win, saved_wrap }
 
+-- The tour note sits in its own split on the right, not a float, so it never covers the code it
+-- talks about. Long code lines wrap in the code window while the tour runs.
 local function show_stop()
   local s = tour.stops[tour.i]
   local file = s.file:sub(1, 1) == "/" and s.file or (tour.root .. "/" .. s.file)
+  if tour.code_win and vim.api.nvim_win_is_valid(tour.code_win) then
+    vim.api.nvim_set_current_win(tour.code_win)
+  end
+  tour.code_win = vim.api.nvim_get_current_win()
   vim.cmd("edit " .. vim.fn.fnameescape(file))
+  local cw = vim.wo[tour.code_win]
+  tour.saved_wrap = tour.saved_wrap or { wrap = cw.wrap, linebreak = cw.linebreak, breakindent = cw.breakindent }
+  cw.wrap, cw.linebreak, cw.breakindent = true, true, true
   local last = vim.api.nvim_buf_line_count(0)
   local l1 = math.min(s.line or 1, last)
   local l2 = math.min(s["end"] or l1, last)
@@ -683,30 +692,24 @@ local function show_stop()
   vim.api.nvim_buf_clear_namespace(0, tour_ns, 0, -1)
   vim.api.nvim_buf_set_extmark(0, tour_ns, l1 - 1, 0, { end_row = l2, hl_group = "CursorLine", hl_eol = true })
 
-  local text = { ("%d/%d  %s"):format(tour.i, #tour.stops, s.title or s.file), "" }
+  local text = { ("**%d/%d  %s**"):format(tour.i, #tour.stops, s.title or s.file), "" }
   vim.list_extend(text, vim.split(s.note or "", "\n"))
-  local width = math.min(64, math.floor(vim.o.columns * 0.4))
+  vim.list_extend(text, { "", "_]r [r · Space v: c comment, s send, T stops, q end_" })
   if not (tour.buf and vim.api.nvim_buf_is_valid(tour.buf)) then
     tour.buf = vim.api.nvim_create_buf(false, true)
     vim.bo[tour.buf].filetype = "markdown"
+    vim.keymap.set("n", "q", function() M.tour_end() end, { buffer = tour.buf, desc = "End the tour" })
   end
   vim.api.nvim_buf_set_lines(tour.buf, 0, -1, false, text)
-  local cfg = {
-    relative = "editor", anchor = "NE", row = 1, col = vim.o.columns - 1, width = width, height = 1,
-    border = "rounded", focusable = true,
-    title = " " .. (tour.title or "tour") .. " ", title_pos = "left",
-    footer = " ]r [r · Space v: c comment, s send, T stops ", footer_pos = "right",
-  }
-  if tour.win and vim.api.nvim_win_is_valid(tour.win) then
-    vim.api.nvim_win_set_config(tour.win, cfg)
-  else
-    tour.win = vim.api.nvim_open_win(tour.buf, false, vim.tbl_extend("force", cfg, { style = "minimal" }))
-    vim.wo[tour.win].wrap = true
-    vim.wo[tour.win].linebreak = true
+  local width = math.max(44, math.min(72, math.floor(vim.o.columns * 0.33)))
+  if not (tour.win and vim.api.nvim_win_is_valid(tour.win)) then
+    tour.win = vim.api.nvim_open_win(tour.buf, false, { split = "right", win = -1, width = width })
+    local w = vim.wo[tour.win]
+    w.wrap, w.linebreak, w.number, w.relativenumber = true, true, false, false
+    w.signcolumn, w.foldcolumn, w.winfixwidth, w.cursorline = "no", "0", true, false
+    w.winbar = " " .. (tour.title or "tour"):gsub("%%", "%%%%")
   end
-  -- Measure after wrapping, so linebreak and the window's real text width are counted.
-  local height = vim.api.nvim_win_text_height(tour.win, {}).all
-  vim.api.nvim_win_set_height(tour.win, math.min(height, math.floor(vim.o.lines / 2)))
+  vim.api.nvim_win_set_width(tour.win, width)
   vim.api.nvim_win_call(tour.win, function() vim.cmd("normal! gg") end)
 end
 
@@ -788,6 +791,11 @@ function M.tour_end()
   end
   if tour.win and vim.api.nvim_win_is_valid(tour.win) then
     vim.api.nvim_win_close(tour.win, true)
+  end
+  if tour.saved_wrap and tour.code_win and vim.api.nvim_win_is_valid(tour.code_win) then
+    for k, v in pairs(tour.saved_wrap) do
+      vim.wo[tour.code_win][k] = v
+    end
   end
   for _, b in ipairs(vim.api.nvim_list_bufs()) do
     vim.api.nvim_buf_clear_namespace(b, tour_ns, 0, -1)
