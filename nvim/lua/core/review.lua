@@ -629,6 +629,22 @@ function M.list()
       local st = STYLE[item.state]
       return { { st.sign .. " ", st.hl }, { item.label, "SnacksPickerFile" }, { "  " }, { item.summary, st.hl } }
     end,
+    -- Jump to the comment and open its thread box straight away.
+    confirm = function(picker, item)
+      picker:close()
+      if not item then
+        return
+      end
+      -- The picker gives focus back to the old window on a scheduled callback; go after it.
+      vim.schedule(function()
+        vim.schedule(function()
+          vim.cmd("edit " .. vim.fn.fnameescape(item.file))
+          vim.api.nvim_win_set_cursor(0, { item.pos[1], 0 })
+          vim.cmd("normal! zz")
+          M.view()
+        end)
+      end)
+    end,
   })
 end
 
