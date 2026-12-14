@@ -1,6 +1,6 @@
 #!/bin/zsh
 # board: show the PM board. Switches Orca to the terminal where BOARD.md is open in nvim, or opens
-# it in a new tab in the ~/work workspace. Bound to Ctrl-Option-B in Orca (karabiner/karabiner.json).
+# it in a new tab in the ~/work workspace. Bound to Caps-Shift-B (Control-Shift-B) in Orca (karabiner/karabiner.json).
 set -euo pipefail
 export PATH="$HOME/.local/bin:/opt/homebrew/bin:/Applications/Orca.app/Contents/Resources/bin:/usr/bin:/bin:$PATH"  # Karabiner runs this with a bare PATH
 work=${WORK_HOME:-$HOME/work}

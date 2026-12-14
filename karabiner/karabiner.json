@@ -110,7 +110,7 @@
             ]
           },
           {
-            "description": "Orca: Ctrl-Option-B shows the PM board (bin/board)",
+            "description": "Orca: Caps-Shift-B (Control-Shift-B) shows the PM board (bin/board)",
             "manipulators": [
               {
                 "type": "basic",
@@ -126,8 +126,8 @@
                   "key_code": "b",
                   "modifiers": {
                     "mandatory": [
-                      "left_control",
-                      "left_option"
+                      "control",
+                      "shift"
                     ]
                   }
                 },
