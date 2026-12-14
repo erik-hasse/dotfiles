@@ -1,12 +1,30 @@
 #!/bin/zsh
-# claude-send <orca terminal handle> <text>: posts <text> to the Claude Code session in that Orca
-# terminal through the session's inbox socket, as if typed there, without touching what is typed in
-# its prompt. Needs `crossSessionInbound: "accept"` in ~/.claude/settings.json, because the post
-# comes from outside the session. Falls back to typing into the terminal with `orca terminal send`
-# when no socket is found. Prints "socket" or "terminal" for the route it took.
+# claude-send [-s] <target> <text>: posts <text> to a Claude Code session through its inbox socket,
+# as if typed there, without touching what is typed in its prompt. Needs
+# `crossSessionInbound: "accept"` in ~/.claude/settings.json, because the post comes from outside
+# the session. Prints "socket" or "terminal" for the route it took.
+#
+# <target> is an Orca terminal handle (term_…), or the name of an agent that registered its handle
+# in $WORK_HOME/.jump/<name> (pm, tooling).
+#
+# With a handle, it falls back to typing into the terminal (`orca terminal send`) when no socket is
+# found. With a name, or with -s, it never falls back: it exits 2. A registered terminal whose
+# Claude has exited runs a shell, and the text would run there as a command.
 set -euo pipefail
-handle=${1:?usage: claude-send <orca terminal handle> <text>}
-text=${2:?usage: claude-send <orca terminal handle> <text>}
+usage='usage: claude-send [-s] <terminal handle | agent name> <text>'
+socket_only=0
+[[ ${1:-} == -s ]] && { socket_only=1; shift }
+target=${1:?$usage}
+text=${2:?$usage}
+
+if [[ $target == term_* ]]; then
+  handle=$target
+else
+  socket_only=1
+  file=${WORK_HOME:-$HOME/work}/.jump/$target
+  [[ -s $file ]] || { print -u2 "claude-send: no terminal registered as $target"; exit 1 }
+  handle=$(<$file)
+fi
 
 # Each running Claude process writes ~/.claude/sessions/<pid>.json with its socket; the process's
 # environment names the Orca terminal it runs in. The newest interactive one in that terminal wins.
@@ -22,6 +40,9 @@ done
 
 if [[ -n $sock ]] && jq -cn --arg t "$text" '{type:"user",message:{role:"user",content:$t}}' | nc -U -w 2 $sock; then
   print socket
+elif (( socket_only )); then
+  print -u2 "claude-send: no running Claude session in $target"
+  exit 2
 else
   orca terminal send --terminal $handle --text " $text" --enter >/dev/null
   print terminal
