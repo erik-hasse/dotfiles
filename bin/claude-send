@@ -2,7 +2,8 @@
 # claude-send [-s] <target> <text>: posts <text> to a Claude Code session through its inbox socket,
 # as if typed there, without touching what is typed in its prompt. Needs
 # `crossSessionInbound: "accept"` in ~/.claude/settings.json, because the post comes from outside
-# the session. Prints "socket" or "terminal" for the route it took.
+# the session. Prints "delivered to <target> (inbox socket)" or "(typed into its terminal)" when the
+# message reached the session; on failure it prints to stderr and exits non-zero.
 #
 # <target> is an Orca terminal handle (term_…), or the name of an agent that registered its handle
 # in $WORK_HOME/.jump/<name> (pm, tooling).
@@ -52,11 +53,11 @@ else
 fi
 
 if [[ -n $sock ]] && jq -cn --arg t "$text" '{type:"user",message:{role:"user",content:$t}}' | nc -U -w 2 $sock; then
-  print socket
+  print "delivered to $target (inbox socket)"
 elif (( socket_only )); then
   print -u2 "claude-send: no running Claude session in $target"
   exit 2
 else
   orca terminal send --terminal $handle --text " $text" --enter >/dev/null
-  print terminal
+  print "delivered to $target (typed into its terminal)"
 fi

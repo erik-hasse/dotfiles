@@ -379,7 +379,7 @@ local function deliver(t, message, after)
       if r.code ~= 0 then
         return vim.notify("Send failed: " .. (r.stderr or ""), vim.log.levels.ERROR)
       end
-      vim.notify(("Sent to %s (%s)%s"):format(t.title, vim.trim(r.stdout or ""), after or ""))
+      vim.notify(("Sent to %s%s"):format(t.title, after or ""))
     end))
 end
 
