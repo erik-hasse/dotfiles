@@ -677,7 +677,8 @@ end
 -- Entry points ------------------------------------------------------------------------------------
 
 -- The thread under the cursor: in the panel, the panel's thread; in code, the narrowest thread
--- covering the line, Erik's own before a stop. Returns the review file and the thread.
+-- covering the line, Erik's own before a stop, else the panel's thread while the panel is open.
+-- Returns the review file and the thread.
 local function thread_here()
   if panel_valid() and vim.api.nvim_get_current_win() == R.win then
     return R.file, current()
@@ -699,10 +700,13 @@ local function thread_here()
       end
     end
   end
+  if not found and panel_valid() then
+    return R.file, current()
+  end
   return file, found
 end
 
--- Space v v: the thread on this line, in the panel, with the reply box open.
+-- Space v v: a reply to the thread on this line, or to the panel's thread, from the code window.
 function M.here()
   local file, c = thread_here()
   if not c then
@@ -970,7 +974,7 @@ map("x", "<leader>vc", function()
   vim.api.nvim_feedkeys(vim.keycode("<Esc>"), "nx", false)
   M.comment(math.min(a, b), math.max(a, b))
 end, { desc = "Comment on selection" })
-map("n", "<leader>vv", M.here, { desc = "Thread on this line: show and reply" })
+map("n", "<leader>vv", M.here, { desc = "Reply to the thread here (or the panel's)" })
 map("n", "<leader>vx", M.resolve_here, { desc = "Resolve or reopen the thread on this line" })
 map("n", "<leader>vt", function() M.open() end, { desc = "Open the review" })
 map("n", "<leader>vq", M.close, { desc = "Close the review" })
