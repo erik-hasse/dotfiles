@@ -2,7 +2,8 @@
 # Open files in the worktree's nvim and show its Orca tab (#WorktreeNvim in ~/.config/nvim).
 #   ov path[:line[:col]] ...   used by agents; starts an nvim tab in the worktree if none is running
 #   v  [path[:line[:col]] ...] used by people; with no nvim running, starts one in this terminal
-#   ov --tour tour.json        opens the tour's worktree and starts the tour (agents run it after writing one)
+#   ov --tour review.md        opens the review's worktree at its first thread and starts the walk
+#                              (agents run it after writing tour stops; an old tour.json also works)
 set -euo pipefail
 
 state=${XDG_STATE_HOME:-$HOME/.local/state}/nvim/sock
@@ -48,9 +49,14 @@ open_in() {
 
 tour=
 if [[ ${1:-} == --tour ]]; then
-  tour=${2:?ov --tour needs a tour.json}
+  tour=${2:?ov --tour needs a review.md}
   tour=${tour:A}
-  first=$(jq -r '.root + "/" + .stops[0].file + ":" + ((.stops[0].line // 1) | tostring)' "$tour")
+  if [[ $tour == *.json ]]; then
+    first=$(jq -r '.root + "/" + .stops[0].file + ":" + ((.stops[0].line // 1) | tostring)' "$tour")
+  else
+    # The Root: line, then the first thread's "## [ ] path:line[-end]".
+    first=$(awk '/^Root:/{r=$2} /^## \[[ xX]\] /{l = $0; sub(/^## \[[ xX]\] /, "", l); split(l, f, " "); split(f[1], a, ":"); sub(/-.*/, "", a[2]); print r "/" a[1] ":" a[2]; exit}' "$tour")
+  fi
   set -- "$first"
 fi
 

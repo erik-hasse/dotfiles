@@ -1,21 +1,33 @@
--- Review in place: comments on lines go to the topic's review.md, and a tour.json written by Claude
--- walks through the parts of a change worth reading. Both live in the topic's folder (bin/workdir).
+-- Review in place. Everything lives in the topic's review.md (bin/workdir): a list of threads, each
+-- anchored to lines of the worktree. Claude starts some threads as tour stops; Erik starts the rest
+-- with comments on lines. ]r / [r walk all threads in file order, with the current one in a split.
 --
--- review.md entries, one per comment, each a thread (see parse): Claude replies with "→ " entries,
--- Erik follows up with "Erik: " entries; a ticked box is resolved.
---   ## [ ] path/from/root.py:12-14
+--   # Review: <title>
+--   Root: /abs/worktree
+--   Base: <ref the change is measured against>      (optional)
+--   Agent: <Orca terminal handle of the author>      (optional)
+--
+--   ## [ ] path/from/root.py:12-40 · Frozen dataclass or Pydantic here?
+--   → Claude's note: a stop is a thread whose first entry is Claude's.
+--
+--   ## [ ] path/from/root.py:14
 --   > quoted line
 --
---   comment text
+--   Erik's comment: a thread whose first entry is Erik's.
 --
 --   → Claude's reply
 --
--- tour.json: { "title", "agent"?, "root", "base", "stops": [{ "file", "line", "end"?, "title", "note" }] }
+--   Erik: a follow-up
+--
+-- Claude's entries start "→ ", Erik's later ones "Erik: "; a ticked box is resolved. Erik's new
+-- comment goes after the last stop above it in the same file, so file order is reading order.
+-- An old tour.json is imported into review.md as stops the first time its tour starts.
 local M = {}
 
 local ns = vim.api.nvim_create_namespace("review")
-local tour_ns = vim.api.nvim_create_namespace("review_tour")
-local tour -- the running tour, if any (Tours, below)
+local walk_ns = vim.api.nvim_create_namespace("review_walk")
+local walk -- the running walk through the threads, if any (Walking the threads, below)
+local redraw_walk -- re-renders the walk's split after a write (set with the walk)
 local WORK = vim.fs.normalize(vim.env.WORK_HOME or "~/work")
 
 local function in_work(path)
@@ -27,7 +39,7 @@ local function buf_path(buf)
   return name ~= "" and vim.fs.normalize(vim.fn.fnamemodify(name, ":p")) or nil
 end
 
--- The folder that relative paths in review.md and tour.json start from.
+-- The folder that relative paths in review.md start from, when it has no Root: line.
 local function root_of(path)
   if in_work(path) then
     return vim.fs.dirname(path)
@@ -58,20 +70,23 @@ local function range_label(l1, l2)
   return ("%d%s"):format(l1, l2 > l1 and ("-" .. l2) or "")
 end
 
--- Each block: "## [ ] path:l1[-l2]", quoted lines ("> "), then a thread of entries: Erik's first text
--- (no prefix), Claude's replies ("→ ") and Erik's follow-ups ("Erik: "). An entry runs until the next.
--- State: resolved when ticked, answered when the last entry is Claude's, else open.
+-- Each block: "## [ ] path:l1[-l2]" with an optional " · title", quoted lines ("> "), then a thread
+-- of entries: Claude's ("→ "), Erik's first text (no prefix) and his follow-ups ("Erik: "). An entry
+-- runs until the next. A stop is a block whose first entry is Claude's.
+-- State: resolved when ticked; a stop with only its note is "stop"; answered when the last entry is
+-- Claude's; else open. Returns the blocks and the header fields (root, base, agent, title).
 local function parse(file)
-  local items = {}
+  local items, meta = {}, {}
   if vim.fn.filereadable(file) == 0 then
-    return items
+    return items, meta
   end
   local cur
   for i, line in ipairs(vim.fn.readfile(file)) do
-    local mark, rel, l1, l2 = line:match("^## %[([ xX])%] (.-):(%d+)%-?(%d*)%s*$")
+    local mark, rel, l1, l2, rest = line:match("^## %[([ xX])%] (.-):(%d+)%-?(%d*)(.*)$")
     if mark then
+      local title = rest:match("^%s*·%s*(.-)%s*$")
       cur = { done = mark ~= " ", file = rel, line = tonumber(l1), ["end"] = tonumber(l2) or tonumber(l1),
-              quote = {}, entries = {}, lnum = i, last = i }
+              title = title ~= "" and title or nil, quote = {}, entries = {}, lnum = i, last = i }
       table.insert(items, cur)
     elseif cur then
       cur.last = i
@@ -87,25 +102,48 @@ local function parse(file)
       elseif line ~= "" then
         table.insert(cur.entries, { who = "erik", lines = { line } })
       end
+    else
+      meta.root = meta.root or line:match("^Root:%s*(.-)%s*$")
+      meta.base = meta.base or line:match("^Base:%s*(.-)%s*$")
+      meta.agent = meta.agent or line:match("^Agent:%s*(.-)%s*$")
+      meta.title = meta.title or line:match("^# Review:%s*(.-)%s*$")
     end
   end
-  for _, c in ipairs(items) do
+  for idx, c in ipairs(items) do
+    c.idx = idx
     for _, e in ipairs(c.entries) do
       while #e.lines > 0 and e.lines[#e.lines] == "" do
         table.remove(e.lines)
       end
     end
     local first, last = c.entries[1], c.entries[#c.entries]
+    c.stop = first ~= nil and first.who == "claude"
     c.text = first and first.who == "erik" and first.lines or {}
-    c.state = c.done and "resolved" or ((last and last.who == "claude") and "answered" or "open")
+    if c.done then
+      c.state = "resolved"
+    elseif c.stop and #c.entries == 1 then
+      c.state = "stop"
+    else
+      c.state = (last and last.who == "claude") and "answered" or "open"
+    end
   end
-  return items
+  return items, meta
+end
+
+-- Identifies a block across rewrites of the file.
+local function key_of(c)
+  local first = c.entries[1]
+  return table.concat({ c.file, c.line, c["end"], c.title or "", first and first.who or "",
+                        first and (first.lines[1] or "") or "" }, "\31")
 end
 
 local function block_lines(c)
-  local out = { ("## [%s] %s:%s"):format(c.done and "x" or " ", c.file, range_label(c.line, c["end"])) }
+  local out = { ("## [%s] %s:%s%s"):format(c.done and "x" or " ", c.file, range_label(c.line, c["end"]),
+                                       c.title and (" · " .. c.title) or "") }
   vim.list_extend(out, c.quote)
-  table.insert(out, "")
+  if #c.quote > 0 or not c.stop then
+    table.insert(out, "")
+  end
   for k, e in ipairs(c.entries) do
     local prefix = e.who == "claude" and "→ " or (k == 1 and "" or "Erik: ")
     table.insert(out, prefix .. (e.lines[1] or ""))
@@ -118,8 +156,9 @@ end
 -- Reads the block for `c` afresh, lets `change` modify it, and writes it back in place.
 local function update_comment(file, c, change)
   local fresh
+  local want = key_of(c)
   for _, b in ipairs(parse(file)) do
-    if b.file == c.file and b.line == c.line and b["end"] == c["end"] then
+    if not fresh and key_of(b) == want then
       fresh = b
     end
   end
@@ -133,6 +172,7 @@ local function update_comment(file, c, change)
   vim.list_extend(out, block_lines(fresh))
   vim.list_extend(out, vim.list_slice(lines, fresh.last + 1))
   vim.fn.writefile(out, file)
+  return fresh
 end
 
 -- The thread as markdown, for the comment box and the list's preview.
@@ -166,6 +206,7 @@ local STYLE = {
   open = { sign = "▍", hl = "DiagnosticInfo", virt = "DiagnosticVirtualTextInfo" },
   answered = { sign = "↩", hl = "DiagnosticHint", virt = "DiagnosticVirtualTextHint" },
   resolved = { sign = "✓", hl = "Comment", virt = "Comment" },
+  stop = { sign = "◆", hl = "Special", virt = "Comment" },
 }
 
 local function wrap(lines, width)
@@ -227,6 +268,9 @@ local function watch(dir)
         M.refresh(b)
       end
     end
+    if walk and vim.fs.dirname(walk.file) == dir and redraw_walk then
+      redraw_walk()
+    end
   end))
 end
 
@@ -253,15 +297,16 @@ function M.refresh(buf)
   end
   vim.b[buf].review_dir = dir
   watch(dir)
-  local rel = relpath(root_of(path), path)
+  local items, meta = parse(dir .. "/review.md")
+  local rel = relpath(meta.root or root_of(path), path)
   local count = vim.api.nvim_buf_line_count(buf)
-  for _, c in ipairs(parse(dir .. "/review.md")) do
+  for _, c in ipairs(items) do
     if c.file == rel and c["end"] <= count then
       local st = STYLE[c.state]
       local virt
       if not vim.g.review_inline and c.state ~= "resolved" then
         local last = c.entries[#c.entries]
-        local first = (last and last.lines[1]) or ""
+        local first = c.state == "stop" and (c.title or "") or ((last and last.lines[1]) or "")
         virt = { { "  " .. (c.state == "answered" and "→ " or "") .. first, st.virt } }
       end
       vim.api.nvim_buf_set_extmark(buf, ns, c.line - 1, 0, {
@@ -287,24 +332,52 @@ function M.toggle_inline()
   refresh_all()
 end
 
+-- Adds Erik's comment on l1-l2 of `path`. It goes after the last stop above it in the same file
+-- (before the next stop), so reading review.md in order follows the tour; otherwise at the end.
 local function write_comment(file, path, l1, l2, body)
-  local root = root_of(path)
-  local out = {}
-  if vim.fn.filereadable(file) == 0 then
-    out = { "# Review", "", "Root: " .. root, "" }
+  local items, meta = parse(file)
+  local root = meta.root or root_of(path)
+  local rel = relpath(root, path)
+  local lines = vim.fn.filereadable(file) == 1 and vim.fn.readfile(file) or { "# Review", "", "Root: " .. root, "" }
+  local code = vim.api.nvim_buf_get_lines(0, l1 - 1, l2, false)
+  local block = { ("## [ ] %s:%s"):format(rel, range_label(l1, l2)) }
+  for i = 1, math.min(#code, 6) do
+    table.insert(block, "> " .. code[i])
   end
-  local lines = vim.api.nvim_buf_get_lines(0, l1 - 1, l2, false)
-  table.insert(out, ("## [ ] %s:%d%s"):format(relpath(root, path), l1, l2 > l1 and ("-" .. l2) or ""))
-  for i = 1, math.min(#lines, 6) do
-    table.insert(out, "> " .. lines[i])
+  if #code > 6 then
+    table.insert(block, "> …")
   end
-  if #lines > 6 then
-    table.insert(out, "> …")
+  table.insert(block, "")
+  vim.list_extend(block, body)
+  table.insert(block, "")
+
+  local after
+  for k, c in ipairs(items) do
+    if c.stop and c.file == rel and c.line <= l1 then
+      after = k
+    end
   end
-  table.insert(out, "")
-  vim.list_extend(out, body)
-  table.insert(out, "")
-  vim.fn.writefile(out, file, "a")
+  local at -- the line the block goes before; nil appends
+  if after then
+    for k = after + 1, #items do
+      if items[k].stop then
+        at = items[k].lnum
+        break
+      end
+    end
+  end
+  if at then
+    local out = vim.list_slice(lines, 1, at - 1)
+    vim.list_extend(out, block)
+    vim.list_extend(out, vim.list_slice(lines, at))
+    lines = out
+  else
+    if #lines > 0 and lines[#lines] ~= "" then
+      table.insert(lines, "")
+    end
+    vim.list_extend(lines, block)
+  end
+  vim.fn.writefile(lines, file)
 end
 
 -- A small editor box: <C-s> or <CR> in normal mode saves, q or <Esc> cancels. `reply` shows in a
@@ -413,25 +486,48 @@ function M.comment(l1, l2)
         write_comment(file, path, l1, l2, body)
       end)
       M.refresh(src)
+      if redraw_walk then
+        redraw_walk()
+      end
     end,
   })
 end
 
+-- The thread under the cursor: the walk's current thread when the cursor is in it (or in the walk's
+-- split), else the narrowest thread covering the line, Erik's own before a stop.
 local function comment_here(file, path)
-  local rel = relpath(root_of(path), path)
+  local items, meta = parse(file)
+  if walk and walk.file == file and walk.key then
+    local cur
+    for _, c in ipairs(items) do
+      cur = cur or (key_of(c) == walk.key and c) or nil
+    end
+    local l = vim.fn.line(".")
+    if cur and (vim.api.nvim_get_current_win() == walk.win
+        or (buf_path(0) == path and cur.line <= l and l <= cur["end"])) then
+      return cur
+    end
+  end
+  if vim.bo.buftype ~= "" then
+    return nil
+  end
+  local rel = relpath(meta.root or root_of(path), path)
   local l = vim.fn.line(".")
   local found
-  for _, c in ipairs(parse(file)) do
+  for _, c in ipairs(items) do
     if c.file == rel and c.line <= l and l <= c["end"] then
-      found = c
+      local better = not found
+          or (c["end"] - c.line) < (found["end"] - found.line)
+          or ((c["end"] - c.line) == (found["end"] - found.line) and found.stop and not c.stop)
+      found = better and c or found
     end
   end
   return found
 end
 
--- Claude sessions to send to. The default is the session that wrote the topic's tour ("agent" in
--- tour.json, an Orca terminal handle), then the only Claude session in this worktree. `pick` (or no
--- default) asks, listing those first. Calls `cb(terminal)`.
+-- Claude sessions to send to. The default is the review's author ("Agent:" in review.md, an Orca
+-- terminal handle), then the only Claude session in this worktree. `pick` (or no default) asks,
+-- listing those first. Calls `cb(terminal)`.
 local function pick_agent(file, path, pick, cb)
   local res = vim.system({ "orca", "terminal", "list", "--json" }, { text = true }):wait()
   local ok, data = pcall(vim.json.decode, res.stdout or "")
@@ -439,15 +535,9 @@ local function pick_agent(file, path, pick, cb)
     vim.notify("orca terminal list failed", vim.log.levels.ERROR)
     return
   end
-  -- The running tour names its author; that beats a tour.json next to review.md, which may be
-  -- missing when the tour lives in another topic folder.
-  local author = tour and tour.agent or nil
-  local tour_file = vim.fs.dirname(file) .. "/tour.json"
-  if not author and vim.fn.filereadable(tour_file) == 1 then
-    local tok, t = pcall(vim.json.decode, table.concat(vim.fn.readfile(tour_file), "\n"))
-    author = tok and type(t) == "table" and t.agent or nil
-  end
-  local root = root_of(path)
+  local _, meta = parse(file)
+  local author = meta.agent or (walk and walk.agent) or nil
+  local root = meta.root or root_of(path)
   local agents, default, here = {}, nil, {}
   for _, t in ipairs(data.result.terminals) do
     if t.agentIdentity == "claude" and t.connected then
@@ -492,11 +582,14 @@ local function deliver(t, message, after)
     end))
 end
 
--- Hands one comment to Claude's chat to talk through; the thread gets the outcome afterwards.
+local function label_of(c)
+  return ("%s:%s%s"):format(c.file, range_label(c.line, c["end"]), c.title and (" · " .. c.title) or "")
+end
+
+-- Hands one thread to Claude's chat to talk through; the thread gets the outcome afterwards.
 local function discuss(file, path, c)
   local lines = {
-    ("Erik wants to talk through his review comment on %s:%s (in %s)."):format(
-      c.file, range_label(c.line, c["end"]), file),
+    ("Erik wants to talk through the review thread %s (in %s)."):format(label_of(c), file),
     "Explain it here in chat and discuss until he's satisfied. Then add a short `→` outcome to the end",
     "of that block in review.md, without ticking it.",
     "",
@@ -507,10 +600,23 @@ local function discuss(file, path, c)
   end)
 end
 
--- The comment on the cursor line. With no reply yet, the box edits Erik's text; otherwise it shows
--- the thread and the box adds a follow-up. <C-d> takes it to Claude's chat, <C-x> resolves it.
+local function after_write(src)
+  if src and vim.api.nvim_buf_is_valid(src) then
+    M.refresh(src)
+  end
+  if redraw_walk then
+    redraw_walk()
+  end
+end
+
+-- The thread here (see comment_here). Erik's own comment with no reply yet: the box edits his text.
+-- Otherwise it shows the thread and the box adds a follow-up. <C-d> takes it to Claude's chat, <C-x>
+-- resolves it.
 function M.view()
   local file, path = review_file(0)
+  if walk and vim.api.nvim_get_current_win() == walk.win then
+    file, path = walk.file, walk.path
+  end
   if not file then
     return
   end
@@ -520,45 +626,40 @@ function M.view()
     return
   end
   local src = vim.api.nvim_get_current_buf()
-  local fresh = #found.entries <= 1
+  local fresh = not found.stop and #found.entries <= 1
+  local function add(c, body)
+    if fresh then
+      c.entries = { { who = "erik", lines = body } }
+    else
+      table.insert(c.entries, { who = "erik", lines = body })
+    end
+    c.done = false
+  end
   edit_box({
-    title = (" %s %s · %s "):format(STYLE[found.state].sign, found.state, range_label(found.line, found["end"])),
+    title = (" %s %s · %s "):format(STYLE[found.state].sign, found.stop and "stop" or found.state,
+                                     found.title or range_label(found.line, found["end"])),
     footer = (" <C-s> %s · <C-d> discuss in chat · <C-x> %s · q close "):format(
       fresh and "save" or "reply", found.done and "reopen" or "resolve"),
     lines = fresh and found.text or {},
     reply = not fresh and thread_text(found) or nil,
     insert = not fresh,
     on_save = function(body)
-      update_comment(file, found, function(c)
-        if fresh then
-          c.entries = { { who = "erik", lines = body } }
-        else
-          table.insert(c.entries, { who = "erik", lines = body })
-        end
-        c.done = false
-      end)
-      M.refresh(src)
+      update_comment(file, found, function(c) add(c, body) end)
+      after_write(src)
     end,
     keys = {
       ["<C-d>"] = function(body)
         -- What Erik typed joins the thread first (a follow-up, or his edited text), so chat sees it.
         if body and not (fresh and vim.deep_equal(body, found.text)) then
-          update_comment(file, found, function(c)
-            if fresh then
-              c.entries = { { who = "erik", lines = body } }
-            else
-              table.insert(c.entries, { who = "erik", lines = body })
-            end
-            c.done = false
-          end)
-          M.refresh(src)
-          found = comment_here(file, path) or found
+          found = update_comment(file, found, function(c) add(c, body) end) or found
+          found = select(1, parse(file))[found.idx] or found
+          after_write(src)
         end
         discuss(file, path, found)
       end,
       ["<C-x>"] = function()
         update_comment(file, found, function(c) c.done = not c.done end)
-        M.refresh(src)
+        after_write(src)
       end,
     },
   })
@@ -566,13 +667,16 @@ end
 
 function M.resolve()
   local file, path = review_file(0)
+  if walk and vim.api.nvim_get_current_win() == walk.win then
+    file, path = walk.file, walk.path
+  end
   local found = file and comment_here(file, path)
   if not found then
     vim.notify("No comment on this line")
     return
   end
   update_comment(file, found, function(c) c.done = not c.done end)
-  M.refresh(0)
+  after_write(vim.api.nvim_get_current_buf())
 end
 
 function M.open_review()
@@ -582,21 +686,15 @@ function M.open_review()
   end
 end
 
--- Every comment, answered first, then open, then resolved; the preview shows the whole thread.
+-- Every thread, answered first, then open, then stops, then resolved; the preview shows it whole.
 function M.list()
   local file, path = review_file(0)
   if not file then
     return
   end
-  local root = root_of(path)
-  for _, line in ipairs(vim.fn.readfile(file, "", 4)) do
-    root = line:match("^Root: (.+)$") or root
-  end
-  local order = { answered = 1, open = 2, resolved = 3 }
-  local comments = parse(file)
-  for i, c in ipairs(comments) do
-    c.idx = i
-  end
+  local comments, meta = parse(file)
+  local root = meta.root or root_of(path)
+  local order = { answered = 1, open = 2, stop = 3, resolved = 4 }
   table.sort(comments, function(a, b)
     if order[a.state] ~= order[b.state] then
       return order[a.state] < order[b.state]
@@ -606,22 +704,23 @@ function M.list()
   local items = {}
   for _, c in ipairs(comments) do
     local last = c.entries[#c.entries]
-    local summary = (c.state == "answered" and "→ " or "") .. ((last and last.lines[1]) or "")
+    local summary = c.state == "stop" and (c.title or "")
+        or ((c.state == "answered" and "→ " or "") .. ((last and last.lines[1]) or ""))
     local label = ("%s:%s"):format(c.file, range_label(c.line, c["end"]))
-    local preview = { ("## %s %s · %s"):format(STYLE[c.state].sign, c.state, label), "" }
+    local preview = { ("## %s %s · %s"):format(STYLE[c.state].sign, c.state, label_of(c)), "" }
     vim.list_extend(preview, thread_text(c, true))
     table.insert(items, {
       text = label .. " " .. summary, file = root .. "/" .. c.file, pos = { c.line, 0 },
-      state = c.state, label = label, summary = summary,
+      state = c.state, label = label, summary = summary, key = key_of(c),
       preview = { text = table.concat(preview, "\n"), ft = "markdown", loc = false },
     })
   end
   if #items == 0 then
-    vim.notify("No review comments")
+    vim.notify("No review threads")
     return
   end
   Snacks.picker({
-    title = "Review comments",
+    title = "Review threads",
     items = items,
     preview = "preview",
     sort = { fields = { "score:desc", "idx" } },
@@ -629,7 +728,7 @@ function M.list()
       local st = STYLE[item.state]
       return { { st.sign .. " ", st.hl }, { item.label, "SnacksPickerFile" }, { "  " }, { item.summary, st.hl } }
     end,
-    -- Jump to the comment and open its thread box straight away.
+    -- Jump to the thread and open its box straight away; during a walk, make it the walk's current one.
     confirm = function(picker, item)
       picker:close()
       if not item then
@@ -638,6 +737,12 @@ function M.list()
       -- The picker gives focus back to the old window on a scheduled callback; go after it.
       vim.schedule(function()
         vim.schedule(function()
+          if walk and walk.file == file then
+            walk.key = item.key
+            M.walk_show()
+            M.view()
+            return
+          end
           vim.cmd("edit " .. vim.fn.fnameescape(item.file))
           vim.api.nvim_win_set_cursor(0, { item.pos[1], 0 })
           vim.cmd("normal! zz")
@@ -648,38 +753,11 @@ function M.list()
   })
 end
 
--- Jumps to the next (or previous) comment in this file.
-function M.jump(step)
-  local file, path = review_file(0)
-  if not file then
-    return
-  end
-  local rel = relpath(root_of(path), path)
-  local l = vim.fn.line(".")
-  local lines = {}
-  for _, c in ipairs(parse(file)) do
-    if c.file == rel then
-      table.insert(lines, c.line)
-    end
-  end
-  table.sort(lines)
-  local target
-  for _, x in ipairs(lines) do
-    if step > 0 and x > l and not target then
-      target = x
-    elseif step < 0 and x < l then
-      target = x
-    end
-  end
-  if target then
-    vim.api.nvim_win_set_cursor(0, { target, 0 })
-  else
-    vim.notify("No more comments in this file")
-  end
-end
-
 function M.send(pick)
   local file, path = review_file(0)
+  if walk then
+    file, path = walk.file, walk.path
+  end
   if not file or vim.fn.filereadable(file) == 0 then
     vim.notify("No review comments yet", vim.log.levels.WARN)
     return
@@ -688,144 +766,243 @@ function M.send(pick)
   pick_agent(file, path, pick, function(t) deliver(t, message) end)
 end
 
--- Tours -----------------------------------------------------------------------------------------
+-- Walking the threads -----------------------------------------------------------------------------
 
--- tour: { title, root, base, stops, i, agent, win, buf, code_win, saved_wrap } (declared at the top)
+-- walk: { file, path, root, base, agent, title, key, win, buf, code_win, saved_wrap }
+-- The current thread shows in its own split on the right, not a float, so it never covers the code
+-- it talks about. Long code lines wrap in the code window while the walk runs.
 
--- The tour note sits in its own split on the right, not a float, so it never covers the code it
--- talks about. Long code lines wrap in the code window while the tour runs.
-local function show_stop()
-  local s = tour.stops[tour.i]
-  local file = s.file:sub(1, 1) == "/" and s.file or (tour.root .. "/" .. s.file)
-  if tour.code_win and vim.api.nvim_win_is_valid(tour.code_win) then
-    vim.api.nvim_set_current_win(tour.code_win)
+-- An old tour.json becomes stops at the top of review.md, once.
+local function import_tour(file, tour_file)
+  local ok, data = pcall(vim.json.decode, table.concat(vim.fn.readfile(tour_file), "\n"))
+  if not ok or type(data) ~= "table" or type(data.stops) ~= "table" then
+    return
   end
-  tour.code_win = vim.api.nvim_get_current_win()
-  vim.cmd("edit " .. vim.fn.fnameescape(file))
-  local cw = vim.wo[tour.code_win]
-  tour.saved_wrap = tour.saved_wrap or { wrap = cw.wrap, linebreak = cw.linebreak, breakindent = cw.breakindent }
-  cw.wrap, cw.linebreak, cw.breakindent = true, true, true
-  local last = vim.api.nvim_buf_line_count(0)
-  local l1 = math.min(s.line or 1, last)
-  local l2 = math.min(s["end"] or l1, last)
-  vim.api.nvim_win_set_cursor(0, { l1, 0 })
-  vim.cmd("normal! zvzt")
-  vim.api.nvim_buf_clear_namespace(0, tour_ns, 0, -1)
-  vim.api.nvim_buf_set_extmark(0, tour_ns, l1 - 1, 0, { end_row = l2, hl_group = "CursorLine", hl_eol = true })
-
-  local text = { ("**%d/%d  %s**"):format(tour.i, #tour.stops, s.title or s.file), "" }
-  vim.list_extend(text, vim.split(s.note or "", "\n"))
-  vim.list_extend(text, { "", "_]r [r · Space v: c comment, s send, T stops, q end_" })
-  if not (tour.buf and vim.api.nvim_buf_is_valid(tour.buf)) then
-    tour.buf = vim.api.nvim_create_buf(false, true)
-    vim.bo[tour.buf].filetype = "markdown"
-    vim.keymap.set("n", "q", function() M.tour_end() end, { buffer = tour.buf, desc = "End the tour" })
+  local items = parse(file)
+  for _, c in ipairs(items) do
+    if c.stop then
+      return -- already has stops
+    end
   end
-  vim.api.nvim_buf_set_lines(tour.buf, 0, -1, false, text)
-  local width = math.max(44, math.min(72, math.floor(vim.o.columns * 0.33)))
-  if not (tour.win and vim.api.nvim_win_is_valid(tour.win)) then
-    tour.win = vim.api.nvim_open_win(tour.buf, false, { split = "right", win = -1, width = width })
-    local w = vim.wo[tour.win]
-    w.wrap, w.linebreak, w.number, w.relativenumber = true, true, false, false
-    w.signcolumn, w.foldcolumn, w.winfixwidth, w.cursorline = "no", "0", true, false
-    w.winbar = " " .. (tour.title or "tour"):gsub("%%", "%%%%")
+  local lines = vim.fn.filereadable(file) == 1 and vim.fn.readfile(file) or {}
+  local first = items[1] and items[1].lnum or (#lines + 1)
+  local head = vim.list_slice(lines, 1, first - 1)
+  while #head > 0 and head[#head] == "" do
+    table.remove(head)
   end
-  vim.api.nvim_win_set_width(tour.win, width)
-  vim.api.nvim_win_call(tour.win, function() vim.cmd("normal! gg") end)
+  local has = {}
+  for k, l in ipairs(head) do
+    if l:match("^# Review%s*$") and data.title then
+      head[k] = "# Review: " .. data.title
+    end
+    has[l:match("^(%a+):") or l:match("^# Review") or ""] = true
+  end
+  local out = {}
+  if not has["# Review"] then
+    table.insert(out, "# Review: " .. (data.title or "tour"))
+    table.insert(out, "")
+  end
+  vim.list_extend(out, head)
+  if not has.Root and data.root then table.insert(out, "Root: " .. data.root) end
+  if not has.Base and data.base then table.insert(out, "Base: " .. data.base) end
+  if not has.Agent and data.agent then table.insert(out, "Agent: " .. data.agent) end
+  if out[#out] ~= "" then table.insert(out, "") end
+  for _, st in ipairs(data.stops) do
+    table.insert(out, ("## [ ] %s:%s · %s"):format(st.file, range_label(st.line or 1, st["end"] or st.line or 1),
+                                                    st.title or st.file))
+    local note = vim.split(st.note or "", "\n")
+    note[1] = "→ " .. (note[1] or "")
+    vim.list_extend(out, note)
+    table.insert(out, "")
+  end
+  vim.list_extend(out, vim.list_slice(lines, first))
+  vim.fn.writefile(out, file)
 end
 
--- Starts the topic's tour, or the tour in `file` (as `ov --tour` does).
+local function walk_items()
+  local items, meta = parse(walk.file)
+  local idx = 1
+  for k, c in ipairs(items) do
+    if key_of(c) == walk.key then
+      idx = k
+    end
+  end
+  return items, meta, idx
+end
+
+-- Renders the current thread into the split; with `move`, also opens its code.
+local function render(move)
+  local items, meta, idx = walk_items()
+  local c = items[idx]
+  if not c then
+    return
+  end
+  walk.key = key_of(c)
+  walk.root = meta.root or walk.root
+  walk.agent = meta.agent or walk.agent
+  if move then
+    local file = c.file:sub(1, 1) == "/" and c.file or (walk.root .. "/" .. c.file)
+    if walk.code_win and vim.api.nvim_win_is_valid(walk.code_win) then
+      vim.api.nvim_set_current_win(walk.code_win)
+    end
+    walk.code_win = vim.api.nvim_get_current_win()
+    vim.cmd("edit " .. vim.fn.fnameescape(file))
+    local cw = vim.wo[walk.code_win]
+    walk.saved_wrap = walk.saved_wrap or { wrap = cw.wrap, linebreak = cw.linebreak, breakindent = cw.breakindent }
+    cw.wrap, cw.linebreak, cw.breakindent = true, true, true
+    local last = vim.api.nvim_buf_line_count(0)
+    local l1 = math.min(c.line, last)
+    local l2 = math.min(c["end"], last)
+    vim.api.nvim_win_set_cursor(0, { l1, 0 })
+    vim.cmd("normal! zvzt")
+    for _, b in ipairs(vim.api.nvim_list_bufs()) do
+      vim.api.nvim_buf_clear_namespace(b, walk_ns, 0, -1)
+    end
+    vim.api.nvim_buf_set_extmark(0, walk_ns, l1 - 1, 0, { end_row = l2, hl_group = "CursorLine", hl_eol = true })
+  end
+
+  local st = STYLE[c.state]
+  local kind = c.stop and ("stop" .. (c.state ~= "stop" and (" · " .. c.state) or "")) or c.state
+  local text = { ("**%d/%d  %s %s**"):format(idx, #items, st.sign, c.title or kind), "" }
+  table.insert(text, ("`%s:%s`%s"):format(c.file, range_label(c.line, c["end"]), c.title and ("  _" .. kind .. "_") or ""))
+  table.insert(text, "")
+  vim.list_extend(text, thread_text(c, not c.stop))
+  vim.list_extend(text, { "", "_]r [r move · r reply · x resolve · q end · Space v: c comment, s send, l list_" })
+  if not (walk.buf and vim.api.nvim_buf_is_valid(walk.buf)) then
+    walk.buf = vim.api.nvim_create_buf(false, true)
+    vim.bo[walk.buf].filetype = "markdown"
+    local function km(lhs, fn, desc) vim.keymap.set("n", lhs, fn, { buffer = walk.buf, desc = desc }) end
+    km("q", function() M.tour_end() end, "End the walk")
+    km("r", M.view, "Reply to this thread")
+    km("<CR>", M.view, "Reply to this thread")
+    km("x", M.resolve, "Resolve or reopen this thread")
+  end
+  vim.bo[walk.buf].modifiable = true
+  vim.api.nvim_buf_set_lines(walk.buf, 0, -1, false, text)
+  vim.bo[walk.buf].modifiable = false
+  local width = math.max(44, math.min(72, math.floor(vim.o.columns * 0.33)))
+  if not (walk.win and vim.api.nvim_win_is_valid(walk.win)) then
+    walk.win = vim.api.nvim_open_win(walk.buf, false, { split = "right", win = -1, width = width })
+    local w = vim.wo[walk.win]
+    w.wrap, w.linebreak, w.number, w.relativenumber = true, true, false, false
+    w.signcolumn, w.foldcolumn, w.winfixwidth, w.cursorline = "no", "0", true, false
+    w.winbar = " " .. (meta.title or walk.title or "review"):gsub("%%", "%%%%")
+    vim.api.nvim_create_autocmd("WinClosed", {
+      pattern = tostring(walk.win), once = true,
+      callback = function() vim.schedule(function() M.tour_end() end) end,
+    })
+  end
+  vim.api.nvim_win_set_width(walk.win, width)
+  if move then
+    vim.api.nvim_win_call(walk.win, function() vim.cmd("normal! gg") end)
+  end
+end
+
+redraw_walk = function()
+  if walk then
+    render(false)
+  end
+end
+
+function M.walk_show()
+  if walk then
+    render(true)
+  end
+end
+
+-- Starts walking the threads of this buffer's topic, or of `file` (a review.md, a topic folder, or an
+-- old tour.json, as `ov --tour` passes). A walk already on that file resumes where it was.
 function M.tour_start(file)
-  local path = file or buf_path(0) or (vim.fn.getcwd() .. "/.")
-  if not file then
-    local dir = in_work(path) and vim.fs.dirname(path) or topic_dir(path)
-    file = dir and (dir .. "/tour.json")
+  local path = buf_path(0) or (vim.fn.getcwd() .. "/.")
+  local dir
+  if file then
+    file = vim.fs.normalize(file)
+    dir = vim.fn.isdirectory(file) == 1 and file or vim.fs.dirname(file)
+  else
+    dir = in_work(path) and vim.fs.dirname(path) or topic_dir(path)
   end
-  if not file or vim.fn.filereadable(file) == 0 then
-    vim.notify("No tour for this topic: ask Claude for one", vim.log.levels.WARN)
+  if not dir then
     return
   end
-  local ok, data = pcall(vim.json.decode, table.concat(vim.fn.readfile(file), "\n"))
-  if not ok or type(data.stops) ~= "table" or #data.stops == 0 then
-    vim.notify("tour.json has no stops", vim.log.levels.ERROR)
+  local review = dir .. "/review.md"
+  if vim.fn.filereadable(dir .. "/tour.json") == 1 then
+    import_tour(review, dir .. "/tour.json")
+  end
+  local items, meta = parse(review)
+  if #items == 0 then
+    vim.notify("No review threads for this topic: ask Claude for a tour", vim.log.levels.WARN)
     return
+  end
+  if walk and walk.file == review then
+    return render(true)
   end
   M.tour_end()
-  tour = { title = data.title, root = data.root or root_of(path), base = data.base, stops = data.stops, i = 1,
-           agent = data.agent }
-  if tour.base then
+  local code_path = in_work(path) and ((meta.root or "") .. "/" .. items[1].file) or path
+  walk = { file = review, path = code_path, root = meta.root or root_of(path), base = meta.base,
+           agent = meta.agent, title = meta.title, key = key_of(items[1]) }
+  if walk.base then
     -- Signs show what changed against the base, not against the index.
-    pcall(require("gitsigns").change_base, tour.base, true)
+    pcall(require("gitsigns").change_base, walk.base, true)
   end
-  show_stop()
+  render(true)
 end
 
 function M.tour_move(step)
-  if not tour then
-    return false
+  if not walk then
+    return M.tour_start()
   end
-  if step > 0 and tour.i == #tour.stops then
+  local items, _, idx = walk_items()
+  if step > 0 and idx >= #items then
     return M.tour_finish()
   end
-  tour.i = math.max(1, math.min(#tour.stops, tour.i + step))
-  show_stop()
+  local nxt = items[math.max(1, math.min(#items, idx + step))]
+  walk.key = key_of(nxt)
+  render(true)
   return true
 end
 
--- ]r past the last stop: offer to send the open comments and end the tour.
+-- ]r past the last thread: offer to send the open comments and end the walk.
 function M.tour_finish()
-  local file = review_file(0)
   local open = 0
-  for _, c in ipairs(file and parse(file) or {}) do
+  for _, c in ipairs(parse(walk.file)) do
     open = open + (c.state == "open" and 1 or 0)
   end
   local question = open > 0
-      and ("Send %d comment%s to Claude and end the tour?"):format(open, open == 1 and "" or "s")
-      or "No open comments. End the tour?"
+      and ("Send %d open thread%s to Claude and end the walk?"):format(open, open == 1 and "" or "s")
+      or "No open threads. End the walk?"
   if vim.fn.confirm(question, "&Yes\n&No", 2) ~= 1 then
     return true
   end
+  local file, path = walk.file, walk.path
   M.tour_end()
   if open > 0 then
-    M.send()
+    pick_agent(file, path, false, function(t)
+      deliver(t, ("Review comments are ready in %s: work through the open ones."):format(file))
+    end)
   end
   return true
 end
 
-function M.tour_pick()
-  if not tour then
-    return M.tour_start()
-  end
-  vim.ui.select(tour.stops, {
-    prompt = tour.title or "Tour",
-    format_item = function(s) return ("%s  %s:%d"):format(s.title or "", s.file, s.line or 1) end,
-  }, function(_, idx)
-    if idx then
-      tour.i = idx
-      show_stop()
-    end
-  end)
-end
-
 function M.tour_end()
-  if not tour then
+  if not walk then
     return
   end
-  if tour.win and vim.api.nvim_win_is_valid(tour.win) then
-    vim.api.nvim_win_close(tour.win, true)
+  local w = walk
+  walk = nil
+  if w.win and vim.api.nvim_win_is_valid(w.win) then
+    vim.api.nvim_win_close(w.win, true)
   end
-  if tour.saved_wrap and tour.code_win and vim.api.nvim_win_is_valid(tour.code_win) then
-    for k, v in pairs(tour.saved_wrap) do
-      vim.wo[tour.code_win][k] = v
+  if w.saved_wrap and w.code_win and vim.api.nvim_win_is_valid(w.code_win) then
+    for k, v in pairs(w.saved_wrap) do
+      vim.wo[w.code_win][k] = v
     end
   end
   for _, b in ipairs(vim.api.nvim_list_bufs()) do
-    vim.api.nvim_buf_clear_namespace(b, tour_ns, 0, -1)
+    vim.api.nvim_buf_clear_namespace(b, walk_ns, 0, -1)
   end
-  if tour.base then
+  if w.base then
     pcall(require("gitsigns").reset_base, true)
   end
-  tour = nil
 end
 
 -- Picks a file in this buffer's topic folder: plans, reports and drafts that agents wrote.
@@ -839,12 +1016,12 @@ function M.topic_files()
   end
 end
 
--- The diff of this file against the tour's base (or origin/main), side by side.
+-- The diff of this file against the review's base (or origin/main), side by side.
 function M.diff()
-  require("gitsigns").diffthis(tour and tour.base or "origin/main", { vertical = true })
+  require("gitsigns").diffthis(walk and walk.base or "origin/main", { vertical = true })
 end
 
--- Called by `ov --tour` over the worktree's socket: leaves any float, then starts the tour.
+-- Called by `ov --tour` over the worktree's socket: leaves any float, then starts the walk.
 function _G.OrcaTour(file)
   if vim.api.nvim_win_get_config(0).relative ~= "" then
     for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
@@ -870,22 +1047,19 @@ map("x", "<leader>vc", function()
   vim.api.nvim_feedkeys(vim.keycode("<Esc>"), "nx", false)
   M.comment(math.min(a, b), math.max(a, b))
 end, { desc = "Comment on selection" })
-map("n", "<leader>vv", M.view, { desc = "Comment thread here: reply, discuss, resolve" })
-map("n", "<leader>vx", M.resolve, { desc = "Resolve or reopen the comment here" })
-map("n", "<leader>vi", M.toggle_inline, { desc = "Show comment threads inline" })
-map("n", "]v", function() M.jump(1) end, { desc = "Next review comment" })
-map("n", "[v", function() M.jump(-1) end, { desc = "Previous review comment" })
+map("n", "<leader>vv", M.view, { desc = "Thread here: reply, discuss, resolve" })
+map("n", "<leader>vx", M.resolve, { desc = "Resolve or reopen the thread here" })
+map("n", "<leader>vi", M.toggle_inline, { desc = "Show threads inline" })
 map("n", "<leader>vf", M.topic_files, { desc = "Files in the topic folder" })
 map("n", "<leader>vr", M.open_review, { desc = "Open review.md" })
-map("n", "<leader>vl", M.list, { desc = "List all comments" })
-map("n", "<leader>vs", function() M.send() end, { desc = "Send comments to Claude" })
-map("n", "<leader>vS", function() M.send(true) end, { desc = "Send comments to a chosen Claude" })
-map("n", "<leader>vt", function() M.tour_start() end, { desc = "Start tour" })
-map("n", "<leader>vT", M.tour_pick, { desc = "Tour stops" })
-map("n", "<leader>vq", M.tour_end, { desc = "End tour" })
+map("n", "<leader>vl", M.list, { desc = "List all threads" })
+map("n", "<leader>vs", function() M.send() end, { desc = "Send open threads to Claude" })
+map("n", "<leader>vS", function() M.send(true) end, { desc = "Send open threads to a chosen Claude" })
+map("n", "<leader>vt", function() M.tour_start() end, { desc = "Walk the review threads" })
+map("n", "<leader>vq", M.tour_end, { desc = "End the walk" })
 map("n", "<leader>vd", M.diff, { desc = "Diff against base" })
-map("n", "]r", function() M.tour_move(1) end, { desc = "Next tour stop" })
-map("n", "[r", function() M.tour_move(-1) end, { desc = "Previous tour stop" })
+map("n", "]r", function() M.tour_move(1) end, { desc = "Next review thread" })
+map("n", "[r", function() M.tour_move(-1) end, { desc = "Previous review thread" })
 
 vim.api.nvim_create_autocmd({ "BufEnter", "FocusGained" }, {
   group = vim.api.nvim_create_augroup("review_marks", {}),
