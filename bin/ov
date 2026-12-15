@@ -1,9 +1,14 @@
 #!/bin/zsh
 # Open files in the worktree's nvim and show its Orca tab (#WorktreeNvim in ~/.config/nvim).
-#   ov path[:line[:col]] ...   used by agents; starts an nvim tab in the worktree if none is running
-#   v  [path[:line[:col]] ...] used by people; with no nvim running, starts one in this terminal
+#   ov path[:line[:col]] ...   starts an nvim tab in the worktree if none is running
+#   v  [path[:line[:col]] ...] with no nvim running, starts one in this terminal
 #   ov --review review.md      opens the review's worktree at its first thread, with the review panel
+# Only people run it: it moves Erik's focus, so it refuses inside a Claude Code session.
 set -euo pipefail
+if [[ -n ${CLAUDECODE:-} ]]; then
+  print -u2 "${0:t}: agents never move Erik's focus. Give the path or file:line in chat instead."
+  exit 3
+fi
 
 state=${XDG_STATE_HOME:-$HOME/.local/state}/nvim/sock
 mode=${0:t}

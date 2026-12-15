@@ -21,6 +21,11 @@ if [[ ${1:-} == --register ]]; then
   mv -f $f.tmp $f
   exit 0
 fi
+# A jump moves Erik's focus: only his keys run it, never an agent.
+if [[ -n ${CLAUDECODE:-} ]]; then
+  print -u2 "orca-jump: agents never move Erik's focus"
+  exit 3
+fi
 target=${1:?usage: orca-jump board|<agent name>|--register <name>}
 
 notify() { osascript -e "display notification \"$1\" with title \"orca-jump\""; }
