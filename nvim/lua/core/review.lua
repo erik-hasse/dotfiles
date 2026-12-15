@@ -627,6 +627,8 @@ function M.view()
   end
   local src = vim.api.nvim_get_current_buf()
   local fresh = not found.stop and #found.entries <= 1
+  local in_split = walk ~= nil and walk.key == key_of(found) and walk.win ~= nil
+      and vim.api.nvim_win_is_valid(walk.win)
   local function add(c, body)
     if fresh then
       c.entries = { { who = "erik", lines = body } }
@@ -641,7 +643,8 @@ function M.view()
     footer = (" <C-s> %s · <C-d> discuss in chat · <C-x> %s · q close "):format(
       fresh and "save" or "reply", found.done and "reopen" or "resolve"),
     lines = fresh and found.text or {},
-    reply = not fresh and thread_text(found) or nil,
+    -- The walk's split already shows its current thread; repeat it only when it isn't on screen.
+    reply = not fresh and not in_split and thread_text(found) or nil,
     insert = not fresh,
     on_save = function(body)
       update_comment(file, found, function(c) add(c, body) end)
