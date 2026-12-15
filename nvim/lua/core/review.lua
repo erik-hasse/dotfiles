@@ -484,6 +484,7 @@ render = function(jump)
     vim.bo[R.buf].filetype = "markdown"
     local function km(lhs, fn, desc) vim.keymap.set("n", lhs, fn, { buffer = R.buf, desc = desc }) end
     km("r", function() M.reply() end, "Reply to this thread")
+    km("v", function() M.reply() end, "Reply to this thread")
     km("<CR>", function() M.reply() end, "Reply to this thread")
     km("x", function() M.resolve() end, "Resolve or reopen this thread")
     km("d", function() M.discuss() end, "Talk this thread through in Claude's chat")
@@ -722,7 +723,7 @@ function M.here()
   M.reply()
 end
 
--- Space v x: resolves or reopens the thread on this line.
+-- Space v x: resolves or reopens the thread on this line, or the panel's thread.
 function M.resolve_here()
   local file, c = thread_here()
   if not c then
@@ -732,6 +733,28 @@ function M.resolve_here()
   ensure(file)
   R.key, R.draft = key_of(c), nil
   M.resolve()
+end
+
+-- Space v d: talks the thread on this line, or the panel's thread, through in Claude's chat.
+function M.discuss_here()
+  local file, c = thread_here()
+  if not c then
+    vim.notify("No thread on this line")
+    return
+  end
+  ensure(file)
+  R.key, R.draft = key_of(c), nil
+  render()
+  M.discuss()
+end
+
+-- Space v t: opens the review panel, or closes it when it is open.
+function M.toggle()
+  if panel_valid() then
+    M.close()
+  else
+    M.open()
+  end
 end
 
 -- Space v c: a new comment on lines l1-l2 of this buffer, written in the panel.
@@ -924,7 +947,7 @@ function M.list()
   })
 end
 
--- Space v r: review.md itself, in a split.
+-- Space v R: review.md itself, in a split.
 function M.open_review_md()
   local file = R and R.file or review_file(0)
   if file then
@@ -943,7 +966,7 @@ function M.topic_files()
   end
 end
 
--- Space v d: this file against the review's base (or origin/main), side by side.
+-- Space v D: this file against the review's base (or origin/main), side by side.
 function M.diff()
   require("gitsigns").diffthis(R and R.base or "origin/main", { vertical = true })
 end
@@ -974,18 +997,21 @@ map("x", "<leader>vc", function()
   vim.api.nvim_feedkeys(vim.keycode("<Esc>"), "nx", false)
   M.comment(math.min(a, b), math.max(a, b))
 end, { desc = "Comment on selection" })
-map("n", "<leader>vv", M.here, { desc = "Reply to the thread here (or the panel's)" })
-map("n", "<leader>vx", M.resolve_here, { desc = "Resolve or reopen the thread on this line" })
-map("n", "<leader>vt", function() M.open() end, { desc = "Open the review" })
-map("n", "<leader>vq", M.close, { desc = "Close the review" })
+-- The keys used on every thread are lowercase; v, x and d act on the thread on this line, else on
+-- the panel's thread. The rarer ones are capitals.
+map("n", "<leader>vv", M.here, { desc = "Reply to the thread" })
+map("n", "<leader>vx", M.resolve_here, { desc = "Resolve or reopen the thread" })
+map("n", "<leader>vd", M.discuss_here, { desc = "Discuss the thread in Claude's chat" })
 map("n", "]r", function() M.move(1) end, { desc = "Next review thread" })
 map("n", "[r", function() M.move(-1) end, { desc = "Previous review thread" })
-map("n", "<leader>vl", M.list, { desc = "List all review threads" })
 map("n", "<leader>vs", function() M.send() end, { desc = "Send the open threads to Claude" })
+map("n", "<leader>vt", M.toggle, { desc = "Open or close the review panel" })
+map("n", "<leader>vq", M.close, { desc = "Close the review panel" })
+map("n", "<leader>vl", M.list, { desc = "List all review threads" })
 map("n", "<leader>vS", function() M.send(true) end, { desc = "Send the open threads to a chosen Claude" })
-map("n", "<leader>vr", M.open_review_md, { desc = "Open review.md" })
+map("n", "<leader>vD", M.diff, { desc = "Diff against base" })
+map("n", "<leader>vR", M.open_review_md, { desc = "Open review.md" })
 map("n", "<leader>vf", M.topic_files, { desc = "Files in the topic folder" })
-map("n", "<leader>vd", M.diff, { desc = "Diff against base" })
 
 vim.api.nvim_create_autocmd({ "BufEnter", "FocusGained" }, {
   group = vim.api.nvim_create_augroup("review_marks", {}),
