@@ -2,8 +2,7 @@
 # Open files in the worktree's nvim and show its Orca tab (#WorktreeNvim in ~/.config/nvim).
 #   ov path[:line[:col]] ...   used by agents; starts an nvim tab in the worktree if none is running
 #   v  [path[:line[:col]] ...] used by people; with no nvim running, starts one in this terminal
-#   ov --tour review.md        opens the review's worktree at its first thread and starts the walk
-#                              (agents run it after writing tour stops; an old tour.json also works)
+#   ov --review review.md      opens the review's worktree at its first thread, with the review panel
 set -euo pipefail
 
 state=${XDG_STATE_HOME:-$HOME/.local/state}/nvim/sock
@@ -47,16 +46,12 @@ open_in() {
     { print -u2 "ov: the nvim for $root does not answer (waiting at a prompt?)"; exit 1 }
 }
 
-tour=
-if [[ ${1:-} == --tour ]]; then
-  tour=${2:?ov --tour needs a review.md}
-  tour=${tour:A}
-  if [[ $tour == *.json ]]; then
-    first=$(jq -r '.root + "/" + .stops[0].file + ":" + ((.stops[0].line // 1) | tostring)' "$tour")
-  else
-    # The Root: line, then the first thread's "## [ ] path:line[-end]".
-    first=$(awk '/^Root:/{r=$2} /^## \[[ xX]\] /{l = $0; sub(/^## \[[ xX]\] /, "", l); split(l, f, " "); split(f[1], a, ":"); sub(/-.*/, "", a[2]); print r "/" a[1] ":" a[2]; exit}' "$tour")
-  fi
+review=
+if [[ ${1:-} == --review ]]; then
+  review=${2:?ov --review needs a review.md}
+  review=${review:A}
+  # The Root: line, then the first thread's "## [ ] path:line[-end]".
+  first=$(awk '/^Root:/{r=$2} /^## \[[ xX]\] /{l = $0; sub(/^## \[[ xX]\] /, "", l); split(l, f, " "); split(f[1], a, ":"); sub(/-.*/, "", a[2]); print r "/" a[1] ":" a[2]; exit}' "$review")
   set -- "$first"
 fi
 
@@ -82,7 +77,7 @@ if ! alive "$sock"; then
     args=()
     for spec in "${specs[@]}"; do parse "$spec"; args+=("$file"); done
     (( ${#specs} )) && parse "${specs[1]}" && (( line > 0 )) && args=("+call cursor($line, $col)" "${args[@]}")
-    [[ -n $tour ]] && args+=("+lua OrcaTour([[$tour]])")
+    [[ -n $review ]] && args+=("+lua OrcaReview([[$review]])")
     cd "$root"
     NVIM_WORKTREE_OWNER=1 exec nvim "${args[@]}"
   fi
@@ -108,8 +103,8 @@ if ! alive "$sock"; then
 fi
 
 for spec in "${specs[@]}"; do open_in "$sock" "$spec"; done
-if [[ -n $tour ]]; then
-  remote "$sock" "v:lua.OrcaTour('${tour//\'/\'\'}')" ||
+if [[ -n $review ]]; then
+  remote "$sock" "v:lua.OrcaReview('${review//\'/\'\'}')" ||
     { print -u2 "ov: the nvim for $root does not answer (waiting at a prompt?)"; exit 1 }
 fi
 
