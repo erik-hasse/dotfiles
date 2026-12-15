@@ -23,11 +23,14 @@ else
   socket_only=1
   file=${WORK_HOME:-$HOME/work}/.jump/$target
   [[ -s $file ]] || { print -u2 "claude-send: no terminal registered as $target"; exit 1 }
-  handle=$(<$file)
 fi
 
 # Each running Claude process writes ~/.claude/sessions/<pid>.json with its socket; the process's
 # environment names the Orca terminal it runs in. The newest interactive one in that terminal wins.
+# A name's file lists recent terminals, newest first (orca-jump --register): the first one with a
+# running Claude wins.
+find_socket() {
+local handle=$1
 sock= best=0
 for f in ~/.claude/sessions/<->.json(N); do
   pid=${f:t:r}
@@ -37,6 +40,16 @@ for f in ~/.claude/sessions/<->.json(N); do
   [[ $kind == interactive && -S $spath ]] || continue
   (( started > best )) && { best=$started; sock=$spath }
 done
+}
+
+if [[ -n ${file:-} ]]; then
+  for handle in ${(f)"$(<$file)"}; do
+    find_socket $handle
+    [[ -n $sock ]] && break
+  done
+else
+  find_socket $handle
+fi
 
 if [[ -n $sock ]] && jq -cn --arg t "$text" '{type:"user",message:{role:"user",content:$t}}' | nc -U -w 2 $sock; then
   print socket

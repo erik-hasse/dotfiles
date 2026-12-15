@@ -1,13 +1,23 @@
 #!/bin/zsh
 # orca-jump <target>: switch Orca to a known terminal. Bound in Orca through karabiner/karabiner.json.
 #   board      the terminal where BOARD.md is open in nvim, else a new tab with it (Cmd-Caps-B)
-#   <name>     an agent that registered its Orca terminal handle in $WORK_HOME/.jump/<name>
-#              (pm: Cmd-Caps-M, tooling: Cmd-Caps-N). Agents write that file when their session
-#              starts, so a restart in a new terminal stays reachable.
+#   <name>     an agent registered in $WORK_HOME/.jump/<name> (pm: Cmd-Caps-M, tooling: Cmd-Caps-N)
+# orca-jump --register <name>: registers this terminal ($ORCA_TERMINAL_HANDLE) as <name>. Agents run
+# it when their session starts. The file lists recent terminals, newest first; a jump goes to the
+# first that is still running, so a second session that registered and exited does not break it.
 set -euo pipefail
 export PATH="$HOME/.local/bin:/opt/homebrew/bin:/Applications/Orca.app/Contents/Resources/bin:/usr/bin:/bin:$PATH"  # Karabiner runs this with a bare PATH
 work=${WORK_HOME:-$HOME/work}
-target=${1:?usage: orca-jump board|<agent name>}
+if [[ ${1:-} == --register ]]; then
+  name=${2:?usage: orca-jump --register <name>}
+  [[ -n ${ORCA_TERMINAL_HANDLE:-} ]] || { print -u2 "orca-jump: not in an Orca terminal"; exit 1 }
+  mkdir -p $work/.jump
+  f=$work/.jump/$name
+  { print $ORCA_TERMINAL_HANDLE; [[ -f $f ]] && grep -vx -- "$ORCA_TERMINAL_HANDLE" $f } | head -5 > $f.tmp
+  mv -f $f.tmp $f
+  exit 0
+fi
+target=${1:?usage: orca-jump board|<agent name>|--register <name>}
 
 notify() { osascript -e "display notification \"$1\" with title \"orca-jump\""; }
 
@@ -23,8 +33,8 @@ fi
 
 file=$work/.jump/$target
 [[ -s $file ]] || { notify "No terminal registered as $target"; exit 1 }
-handle=$(<$file)
-if ! orca terminal switch --terminal "$handle" --json >/dev/null 2>&1; then
-  notify "The $target terminal is gone; start it again and it registers itself"
-  exit 1
-fi
+for handle in ${(f)"$(<$file)"}; do
+  orca terminal switch --terminal "$handle" --json >/dev/null 2>&1 && exit 0
+done
+notify "No $target terminal is running; start it again and it registers itself"
+exit 1
