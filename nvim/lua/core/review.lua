@@ -684,9 +684,20 @@ local function thread_here()
   local items, meta = parse(file)
   local rel = relpath(meta.root or root_of(path), path)
   local l = vim.fn.line(".")
+  local function covers(c)
+    return c.file == rel and c.line <= l and l <= c["end"]
+  end
+  -- The panel's thread wins when it covers this line, so a key never acts on a thread the panel
+  -- does not show while the panel's own thread is under the cursor.
+  if panel_valid() and R.file == file then
+    local c = current()
+    if c and covers(c) then
+      return file, c
+    end
+  end
   local found
   for _, c in ipairs(items) do
-    if c.file == rel and c.line <= l and l <= c["end"] then
+    if covers(c) then
       local span = c["end"] - c.line
       local best = found and (found["end"] - found.line)
       if not found or span < best or (span == best and found.stop and not c.stop) then
@@ -806,23 +817,33 @@ function M.open(file)
     return
   end
   R.draft = nil
+  if not R.key then
+    for _, c in ipairs(parse(R.file)) do
+      if c.state ~= "resolved" then
+        R.key = key_of(c)
+        break
+      end
+    end
+  end
   render(true)
 end
 
--- ]r / [r: the next or previous thread. Past the last one, offers to send the open ones and close.
+-- ]r / [r: the next or previous thread that is not resolved (Space v l lists those too). Past the
+-- last one, offers to send the open ones and close.
 function M.move(step)
   if not R then
     return M.open()
   end
   R.draft = nil
   local items, _, idx = threads()
-  idx = idx or 1
-  if step > 0 and idx >= #items then
-    return M.finish()
+  local k = (idx or (step > 0 and 0 or #items + 1)) + step
+  while items[k] and items[k].state == "resolved" do
+    k = k + step
   end
-  local nxt = items[math.max(1, math.min(#items, idx + step))]
-  if nxt then
-    R.key = key_of(nxt)
+  if items[k] then
+    R.key = key_of(items[k])
+  elseif step > 0 then
+    return M.finish()
   end
   render(true)
 end
