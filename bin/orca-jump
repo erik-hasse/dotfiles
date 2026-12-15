@@ -13,8 +13,11 @@ if [[ ${1:-} == --register ]]; then
   [[ -n ${ORCA_TERMINAL_HANDLE:-} ]] || { print -u2 "orca-jump: not in an Orca terminal"; exit 1 }
   mkdir -p $work/.jump
   f=$work/.jump/$name
-  # grep exits 1 when it keeps no line (the file held only this terminal); that is not an error.
-  { print $ORCA_TERMINAL_HANDLE; [[ -f $f ]] && { grep -vx -- "$ORCA_TERMINAL_HANDLE" $f || true } } | head -5 > $f.tmp
+  # This terminal first, then the others it held. grep exits 1 when it keeps no line, and the file
+  # may not exist yet; neither is an error.
+  local -a rest
+  [[ -f $f ]] && rest=(${(f)"$(grep -vx -- "$ORCA_TERMINAL_HANDLE" $f || true)"})
+  print -l -- $ORCA_TERMINAL_HANDLE ${rest[1,4]} > $f.tmp
   mv -f $f.tmp $f
   exit 0
 fi
