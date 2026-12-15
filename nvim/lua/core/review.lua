@@ -446,7 +446,7 @@ local function show_code(c, jump)
   end
 end
 
-local HELP = "_]r [r move · r reply · x resolve · d discuss · s send · q close_"
+local HELP = "_]r [r move · Space v: v reply · x resolve · d discuss · c comment · s send · t close_"
 
 -- Writes the current thread (or the comment being drafted) into the panel, opening the panel if
 -- needed. With `jump`, also brings the thread's code into view.
@@ -482,14 +482,7 @@ render = function(jump)
   if not (R.buf and vim.api.nvim_buf_is_valid(R.buf)) then
     R.buf = vim.api.nvim_create_buf(false, true)
     vim.bo[R.buf].filetype = "markdown"
-    local function km(lhs, fn, desc) vim.keymap.set("n", lhs, fn, { buffer = R.buf, desc = desc }) end
-    km("r", function() M.reply() end, "Reply to this thread")
-    km("v", function() M.reply() end, "Reply to this thread")
-    km("<CR>", function() M.reply() end, "Reply to this thread")
-    km("x", function() M.resolve() end, "Resolve or reopen this thread")
-    km("d", function() M.discuss() end, "Talk this thread through in Claude's chat")
-    km("s", function() M.send() end, "Send the open threads to Claude")
-    km("q", function() M.close() end, "Close the review")
+    -- No single-letter keys here: the Space v keys work in the panel as in the code.
   end
   vim.bo[R.buf].modifiable = true
   vim.api.nvim_buf_set_lines(R.buf, 0, -1, false, text)
