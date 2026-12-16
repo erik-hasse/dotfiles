@@ -99,12 +99,21 @@ function M.open_link()
   end
 end
 
--- Opens the review agent for the PR on this line (the first PR link; a stack shares one agent):
+-- The PR of a review note, from its file name: `[stack__]<owner>__<repo>__<number>[-<number>]__<sha>.md`.
+-- A stack gives its first PR, as on the board.
+function M.note_pr(path)
+  local name = vim.fn.fnamemodify(path, ":t"):gsub("^stack__", "")
+  local owner, repo, number = name:match("^(.-)__(.-)__(%d+)[-_]")
+  return owner and ("https://github.com/%s/%s/pull/%s"):format(owner, repo, number) or nil
+end
+
+-- Opens the review agent for `url`, by default the PR on this line (the first PR link; a stack
+-- shares one agent):
 -- `pr-open` checks the PR out in an Orca worktree and resumes the agent that wrote its review there,
 -- in a new tab, or switches to that tab if it is still open. For Erik's own PR it switches to the
 -- worker whose worktree links the PR (Orca "Linked work").
-function M.chat()
-  local url = vim.api.nvim_get_current_line():match("(https://github%.com/[^)%s]+/pull/%d+)")
+function M.chat(url)
+  url = url or vim.api.nvim_get_current_line():match("(https://github%.com/[^)%s]+/pull/%d+)")
   if not url then
     return vim.notify("No PR on this line")
   end
@@ -137,7 +146,7 @@ function M.enable(buf)
   end
   vim.api.nvim_create_autocmd("BufWinEnter", { group = group, buffer = buf, callback = wrap })
   vim.keymap.set("n", "<CR>", M.open_link, { buffer = buf, desc = "Open the review or link on this line" })
-  vim.keymap.set("n", "<leader>va", M.chat, { buffer = buf, desc = "Open the agent for this line's PR" })
+  vim.keymap.set("n", "<leader>va", function() M.chat() end, { buffer = buf, desc = "Open the agent for this line's PR" })
   vim.api.nvim_create_autocmd({ "InsertLeave", "TextChanged" }, {
     group = group, buffer = buf, callback = function() save(buf) end,
   })
@@ -175,6 +184,19 @@ vim.api.nvim_create_autocmd("BufReadPost", {
       if name == p then
         M.enable(ev.buf)
       end
+    end
+  end,
+})
+
+-- Review notes (the PR watcher's findings) open their PR's review agent too.
+vim.api.nvim_create_autocmd("BufReadPost", {
+  group = vim.api.nvim_create_augroup("review_notes", {}),
+  pattern = "*/pr-triage/reviews/*.md",
+  callback = function(ev)
+    local url = M.note_pr(ev.file)
+    if url then
+      vim.keymap.set("n", "<leader>va", function() M.chat(url) end,
+        { buffer = ev.buf, desc = "Open the review agent for this note's PR" })
     end
   end,
 })
