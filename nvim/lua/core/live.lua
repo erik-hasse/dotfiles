@@ -55,9 +55,24 @@ local function save(buf)
   b.live_mtime = disk_mtime(path)
 end
 
+-- Opens a file from a live file in one pane per tab: the window that the last such open used,
+-- else a new split beside the live file. The pane stays the pane after you move to another file in it.
+local function open_in_pane(path)
+  local cur = vim.api.nvim_get_current_win()
+  for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+    if win ~= cur and vim.w[win].live_pane then
+      vim.api.nvim_set_current_win(win)
+      vim.cmd.edit(vim.fn.fnameescape(path))
+      return
+    end
+  end
+  vim.cmd.vsplit(vim.fn.fnameescape(path))
+  vim.w.live_pane = true
+end
+
 -- Opens a markdown link on the current line: the one under the cursor, else the first link to a
--- local file (a review note on the board), else the first link. Files open in a split beside the
--- live file; URLs in the browser.
+-- local file (a review note on the board), else the first link. Files open in the live file's pane
+-- (open_in_pane); URLs in the browser.
 function M.open_link()
   local line, col = vim.api.nvim_get_current_line(), vim.fn.col(".")
   local links = {}
@@ -80,7 +95,7 @@ function M.open_link()
   if pick.target:match("^%a[%w+.-]*://") then
     vim.ui.open(pick.target)
   else
-    vim.cmd("vsplit " .. vim.fn.fnameescape(vim.fn.expand(pick.target)))
+    open_in_pane(vim.fn.expand(pick.target))
   end
 end
 
