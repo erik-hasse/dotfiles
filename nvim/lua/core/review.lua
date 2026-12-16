@@ -586,14 +586,21 @@ local function input(opts)
   for lhs, fn in pairs(opts.keys or {}) do
     map({ "n", "i" }, lhs, fn)
   end
+  -- Moving to another thread would leave this box writing to a thread the panel no longer shows.
+  for _, lhs in ipairs({ "]r", "[r" }) do
+    vim.keymap.set("n", lhs, function()
+      vim.notify("Save (<C-s>) or cancel (q) this first")
+    end, { buffer = buf })
+  end
   vim.cmd.startinsert({ bang = #lines > 0 })
 end
 
 -- Thread actions ----------------------------------------------------------------------------------
 
--- Adds what Erik wrote to `c`: on his own unanswered comment it replaces his text, else it follows up.
-local function add(c, body)
-  update_thread(R.file, c, function(t)
+-- Adds what Erik wrote to `c` in `file`: on his own unanswered comment it replaces his text, else it
+-- follows up. `file` is the review the box opened on, so a save still lands if the review closed.
+local function add(file, c, body)
+  update_thread(file, c, function(t)
     if c.own then
       t.entries = { { who = "erik", lines = body } }
     else
@@ -601,7 +608,7 @@ local function add(c, body)
     end
     t.done = false
   end)
-  if c.own then
+  if c.own and R and R.file == file then
     R.key = key_of({ file = c.file, line = c.line, ["end"] = c["end"], title = c.title,
                      entries = { { who = "erik", lines = body } } })
   end
@@ -642,25 +649,26 @@ function M.reply()
   if not c then
     return
   end
+  local file = R.file
   input({
     title = c.own and " edit your comment " or " reply ",
     footer = " <C-s> save · <C-d> discuss · <C-x> resolve · q cancel ",
     lines = c.own and c.entries[1] and c.entries[1].lines or {},
     on_save = function(body)
-      add(c, body)
+      add(file, c, body)
       render()
     end,
     keys = {
       ["<C-d>"] = function(body)
         if body then
-          add(c, body)
+          add(file, c, body)
         end
         render()
         M.discuss()
       end,
       ["<C-x>"] = function(body)
         if body then
-          add(c, body)
+          add(file, c, body)
         end
         M.resolve()
       end,
@@ -780,13 +788,16 @@ function M.comment(l1, l2)
     table.insert(quote, "> …")
   end
   local draft = { file = relpath(R.root, path), root = R.root, l1 = l1, l2 = l2, quote = quote }
+  local file = R.file
   R.draft = draft
   input({
     title = " comment on " .. range_label(l1, l2) .. " ",
     footer = " <C-s> save · q cancel ",
     on_save = function(body)
-      R.key = write_comment(R.file, draft, body)
-      R.draft = nil
+      local key = write_comment(file, draft, body)
+      if R and R.file == file then
+        R.key, R.draft = key, nil
+      end
       M.refresh(src)
       render()
     end,
