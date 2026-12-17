@@ -191,7 +191,7 @@ vim.api.nvim_create_autocmd("BufReadPost", {
 -- Review notes (the PR watcher's findings) open their PR's review agent too.
 vim.api.nvim_create_autocmd("BufReadPost", {
   group = vim.api.nvim_create_augroup("review_notes", {}),
-  pattern = "*/pr-triage/reviews/*.md",
+  pattern = "*/pr-review/reviews/*.md",
   callback = function(ev)
     local url = M.note_pr(ev.file)
     if url then
