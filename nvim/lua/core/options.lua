@@ -59,17 +59,3 @@ vim.api.nvim_create_autocmd("BufReadPost", {
 vim.api.nvim_create_autocmd("TextYankPost", {
   callback = function() vim.hl.on_yank({ timeout = 150 }) end,
 })
-
--- Orca's terminals run under its background "Orca Agents" app, and macOS lets only the
--- frontmost app pass focus on. So `open` loads a URL in Firefox but leaves it behind; ask
--- Firefox to come forward itself.
-if vim.fn.has("mac") == 1 then
-  local ui_open = vim.ui.open
-  vim.ui.open = function(path, opt)
-    local cmd, err = ui_open(path, opt)
-    if cmd and path:match("^https?://") then
-      vim.system({ "osascript", "-e", 'tell application id "org.mozilla.firefox" to activate' })
-    end
-    return cmd, err
-  end
-end
