@@ -1,5 +1,5 @@
 #!/bin/zsh
-# claude-send [-s] <target> <text>: posts <text> to a Claude Code session through its inbox socket,
+# claude-send [-s|-t] <target> <text>: posts <text> to a Claude Code session through its inbox socket,
 # as if typed there, without touching what is typed in its prompt. Needs
 # `crossSessionInbound: "accept"` in ~/.claude/settings.json, because the post comes from outside
 # the session. Prints "delivered to <target> (inbox socket)" or "(typed into its terminal)" when the
@@ -9,12 +9,15 @@
 # in $WORK_HOME/.jump/<name> (pm, tooling).
 #
 # With a handle, it falls back to typing into the terminal (`orca terminal send`) when no socket is
-# found. With a name, or with -s, it never falls back: it exits 2. A registered terminal whose
+# found. With a name, or with -s, it never falls back: it exits 2. With -t, it types <text> into the
+# terminal of a running session (for slash commands such as /clear, which the socket does not run),
+# and exits 2 when no session runs there. A registered terminal whose
 # Claude has exited runs a shell, and the text would run there as a command.
 set -euo pipefail
-usage='usage: claude-send [-s] <terminal handle | agent name> <text>'
-socket_only=0
+usage='usage: claude-send [-s|-t] <terminal handle | agent name> <text>'
+socket_only=0 type_it=0
 [[ ${1:-} == -s ]] && { socket_only=1; shift }
+[[ ${1:-} == -t ]] && { type_it=1; shift }
 target=${1:?$usage}
 text=${2:?$usage}
 
@@ -52,7 +55,11 @@ else
   find_socket $handle
 fi
 
-if [[ -n $sock ]] && jq -cn --arg t "$text" '{type:"user",message:{role:"user",content:$t}}' | nc -U -w 2 $sock; then
+if (( type_it )); then
+  [[ -n $sock ]] || { print -u2 "claude-send: no running Claude session in $target"; exit 2 }
+  orca terminal send --terminal $handle --text "$text" --enter >/dev/null
+  print "typed into $target"
+elif [[ -n $sock ]] && jq -cn --arg t "$text" '{type:"user",message:{role:"user",content:$t}}' | nc -U -w 2 $sock; then
   print "delivered to $target (inbox socket)"
 elif (( socket_only )); then
   print -u2 "claude-send: no running Claude session in $target"
