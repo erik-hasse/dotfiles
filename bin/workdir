@@ -1,15 +1,40 @@
 #!/bin/zsh
 # Print (and create) the shared work folder for a path: ~/work/<repo>/<topic>.
 #   workdir [-n] [PATH] [TOPIC]      -n: print the folder without creating it
+#   workdir -j FOLDER [PATH]         join PATH's worktree to FOLDER (a stack across repos)
 # The repo is the main checkout's folder name, so every worktree of a repo shares ~/work/<repo>.
-# The topic defaults to one named earlier for this worktree, else the branch without "erik-". A path already inside ~/work is
-# its own folder.
-# The folder's .worktree file names the worktree it was last used from; `ov` opens the folder's
-# files in that worktree's nvim.
+# The topic defaults to the folder this worktree joined or named earlier, else the branch without "erik-".
+# A path already inside ~/work is its own folder.
+# The folder's .worktree file lists the worktrees that use it, one per line. Line 1 is the main one:
+# `ov` opens the folder's files in that worktree's nvim. A cross-repo stack has one folder; each
+# other worktree joins it with -j, and from then on workdir in that worktree prints the stack's folder.
 set -euo pipefail
+work=${WORK_HOME:-$HOME/work}
+
+# Rewrites marker $1 with lines $2..., dropping duplicates and worktrees that no longer exist.
+write_marker() {
+  local m=$1; shift
+  local -aU keep
+  local l
+  for l in "$@"; do [[ -n $l && -d $l ]] && keep+=$l; done
+  print -rl -- $keep > $m
+}
+
+if [[ ${1:-} == -j ]]; then
+  dir=${${2:?usage: workdir -j FOLDER [PATH]}:A}
+  [[ -d $dir && $dir == $work/*/* ]] || { print -u2 "workdir: $dir is not a topic folder in $work"; exit 1 }
+  target=${3:-$PWD}
+  [[ -d $target ]] || target=${target:h}
+  wt=$(git -C $target rev-parse --show-toplevel)
+  lines=()
+  [[ -f $dir/.worktree ]] && lines=(${(f)"$(<$dir/.worktree)"})
+  write_marker $dir/.worktree $lines $wt
+  print -r -- $dir
+  exit
+fi
+
 create=1
 [[ ${1:-} == -n ]] && { create=0; shift }
-work=${WORK_HOME:-$HOME/work}
 target=${1:-$PWD}
 [[ -d $target ]] || target=${target:h}
 target=${target:A}
@@ -23,12 +48,12 @@ wt=$(git -C $target rev-parse --show-toplevel)
 if [[ -n ${2:-} ]]; then
   dir=$work/$repo/${2//\//-}
 else
-  # A topic named explicitly earlier (`workdir PATH TOPIC`) recorded this worktree in its marker:
-  # it wins over the branch name. With several, the most recently used.
+  # A folder whose marker lists this worktree wins over the branch name: one it joined (any repo)
+  # or one named explicitly earlier. With several, the most recently used.
   dir=
-  for m in $work/$repo/*/.worktree(N.om); do
+  for m in $work/*/*/.worktree(N.om); do
     [[ -L ${m:h} ]] && continue  # an alias folder: its target has the same marker
-    [[ $(<$m) == $wt ]] && { dir=${m:h}; break }
+    (( ${${(f)"$(<$m)"}[(Ie)$wt]} )) && { dir=${m:h}; break }
   done
   if [[ -z $dir ]]; then
     topic=$(git -C $target branch --show-current)
@@ -39,6 +64,11 @@ else
 fi
 (( create )) && mkdir -p $dir
 if [[ -d $dir ]]; then
-  [[ -f $dir/.worktree && $(<$dir/.worktree) == $wt ]] || print -r -- $wt > $dir/.worktree
+  lines=()
+  [[ -f $dir/.worktree ]] && lines=(${(f)"$(<$dir/.worktree)"})
+  # A worktree that is not listed becomes the main one; joined worktrees stay.
+  (( ${lines[(Ie)$wt]} )) || write_marker $dir/.worktree $wt ${lines[2,-1]}
+  # Touch the marker so "most recently used" holds for the lookup above.
+  touch $dir/.worktree
 fi
 print -r -- $dir

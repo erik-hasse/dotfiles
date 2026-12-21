@@ -69,9 +69,9 @@ tpath=${${target%%:*}:A}
 if [[ $tpath == $work/*/*/* || ( -d $tpath && $tpath == $work/*/* ) ]]; then
   rel=${tpath#$work/}
   marker=$work/${${(s:/:)rel}[1]}/${${(s:/:)rel}[2]}/.worktree
-  if [[ -f $marker && -d $(<$marker) ]]; then
-    root=$(<$marker)
-  fi
+  # Line 1 is the folder's main worktree (bin/workdir).
+  [[ -f $marker ]] && main=${${(f)"$(<$marker)"}[1]:-}
+  [[ -n ${main:-} && -d $main ]] && root=$main
 fi
 key=$(key_for "$root")
 sock=$state/$key.sock
