@@ -430,7 +430,11 @@ local function show_code(c, jump)
       vim.cmd("edit " .. vim.fn.fnameescape(file))
     end
     local cw = vim.wo[w]
-    R.saved_wrap = R.saved_wrap or { wrap = cw.wrap, linebreak = cw.linebreak, breakindent = cw.breakindent }
+    -- Saved per buffer: the restore at close must not give another buffer in this window (the
+    -- board, say) the code buffer's nowrap.
+    R.saved_wrap = R.saved_wrap or {}
+    local b = vim.api.nvim_win_get_buf(w)
+    R.saved_wrap[b] = R.saved_wrap[b] or { wrap = cw.wrap, linebreak = cw.linebreak, breakindent = cw.breakindent }
     cw.wrap, cw.linebreak, cw.breakindent = true, true, true
     vim.api.nvim_win_set_cursor(0, { math.min(c.line, vim.api.nvim_buf_line_count(0)), 0 })
     vim.cmd("normal! zvzt")
@@ -887,7 +891,7 @@ function M.close()
     vim.api.nvim_win_close(r.win, true)
   end
   if r.saved_wrap and r.code_win and vim.api.nvim_win_is_valid(r.code_win) then
-    for k, v in pairs(r.saved_wrap) do
+    for k, v in pairs(r.saved_wrap[vim.api.nvim_win_get_buf(r.code_win)] or {}) do
       vim.wo[r.code_win][k] = v
     end
   end
