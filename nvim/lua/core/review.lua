@@ -8,9 +8,14 @@
 --   Root: /abs/worktree
 --   Base: <ref the change is measured against>      (optional)
 --   Agent: <Orca terminal handle of the author>      (optional)
+--   Root dd: /abs/other/worktree                     (optional, any number: a named root)
+--   Base dd: <ref for that root>                     (optional)
 --
 --   ## [ ] path/from/root.py:12-40 · Frozen dataclass or Pydantic here?
 --   → Claude's note: a stop is a thread whose first entry is Claude's.
+--
+--   ## [ ] dd:path/from/other/worktree.py:7 · A stop in the named root "dd"
+--   → An absolute path works as well.
 --
 --   ## [ ] path/from/root.py:14
 --   > quoted line
@@ -22,15 +27,22 @@
 --   Erik: a follow-up
 --
 -- Claude's entries start "→ ", Erik's later ones "Erik: "; a ticked box is resolved. Erik's new
--- comment goes after the last stop above it in the same file, so file order is reading order.
+-- comment goes after the last stop above it in the same file, so file order is reading order. Its
+-- path is "<name>:rel" under a named root, relative under Root:, else absolute.
+--
+-- Signs and Space v D measure each buffer against the base of the root that holds it ("Base:" for
+-- Root:, "Base <name>:" for a named root, else none). If that commit is not in the root's repo, or
+-- there is no base, they use the merge-base of HEAD with origin/main.
 local M = {}
 
 local ns = vim.api.nvim_create_namespace("review")
 local hl_ns = vim.api.nvim_create_namespace("review_current")
 local WORK = vim.fs.normalize(vim.env.WORK_HOME or "~/work")
 
--- The open review, if any: { file, root, base, agent, title, key, draft, win, buf, code_win, saved_wrap }.
--- `key` names the thread in the panel; `draft` is a comment being written ({ file, root, l1, l2, quote }).
+-- The open review, if any: { file, root, base, roots, bases, agent, title, key, draft, win, buf,
+-- code_win, saved_wrap, bases_of, based }. `roots` and `bases` map a root's name to its path and ref;
+-- `bases_of` caches each repo root's resolved base; `based` lists buffers whose gitsigns base we set.
+-- `key` names the thread in the panel; `draft` is a comment being written ({ file, path, root, l1, l2, quote }).
 local R
 
 local function in_work(path)
@@ -67,6 +79,33 @@ local function relpath(root, path)
   return vim.fs.relpath(root, path) or path
 end
 
+-- The named root (of `roots`, name -> path) that holds `file`, the innermost if several do.
+local function named_root(roots, file)
+  local best
+  for name, r in pairs(roots or {}) do
+    if vim.fs.relpath(r, file) and (not best or #r > #roots[best]) then
+      best = name
+    end
+  end
+  return best
+end
+
+-- A stop path to its file: "<name>:rel" against a named root, a relative path against `root`.
+-- "<name>:" counts only for a declared name, so "a.py:3" stays a path.
+local function stop_file(roots, root, p)
+  local name, rest = p:match("^([^/:]+):(.*)$")
+  if name and roots and roots[name] then
+    return vim.fs.normalize(roots[name] .. "/" .. rest)
+  end
+  return vim.fs.normalize(p:sub(1, 1) == "/" and p or (root .. "/" .. p))
+end
+
+-- A file to its stop path: the inverse of stop_file; absolute outside every root.
+local function stop_path(roots, root, file)
+  local name = named_root(roots, file)
+  return name and (name .. ":" .. vim.fs.relpath(roots[name], file)) or relpath(root, file)
+end
+
 local function range_label(l1, l2)
   return ("%d%s"):format(l1, l2 > l1 and ("-" .. l2) or "")
 end
@@ -79,7 +118,7 @@ end
 -- State: resolved when ticked; a stop with only its note is "stop"; answered when the last entry is
 -- Claude's; else open. Returns the blocks and the header fields (root, base, agent, title).
 local function parse(file)
-  local items, meta = {}, {}
+  local items, meta = {}, { roots = {}, bases = {} }
   if vim.fn.filereadable(file) == 0 then
     return items, meta
   end
@@ -108,6 +147,11 @@ local function parse(file)
     else
       meta.root = meta.root or line:match("^Root:%s*(.-)%s*$")
       meta.base = meta.base or line:match("^Base:%s*(.-)%s*$")
+      local kind, name, value = line:match("^(%a+) ([^/:%s]+):%s*(.-)%s*$")
+      if kind == "Root" or kind == "Base" then
+        local t = kind == "Root" and meta.roots or meta.bases
+        t[name] = t[name] or (kind == "Root" and vim.fs.normalize(value) or value)
+      end
       meta.agent = meta.agent or line:match("^Agent:%s*(.-)%s*$")
       meta.title = meta.title or line:match("^# Review:%s*(.-)%s*$")
     end
@@ -182,14 +226,14 @@ end
 -- Adds Erik's comment and returns its key. It goes after the last stop above it in the same file
 -- (before the next stop), so reading review.md in order follows the tour; otherwise at the end.
 local function write_comment(file, d, body)
-  local items = parse(file)
+  local items, meta = parse(file)
   local lines = vim.fn.filereadable(file) == 1 and vim.fn.readfile(file)
       or { "# Review", "", "Root: " .. d.root, "" }
   local c = { file = d.file, line = d.l1, ["end"] = d.l2, quote = d.quote, entries = { { who = "erik", lines = body } } }
   local block = block_lines(c)
   local after
   for k, b in ipairs(items) do
-    if b.stop and b.file == d.file and b.line <= d.l1 then
+    if b.stop and stop_file(meta.roots, meta.root or d.root, b.file) == d.path and b.line <= d.l1 then
       after = k
     end
   end
@@ -312,10 +356,10 @@ function M.refresh(buf)
   vim.b[buf].review_dir = dir
   watch(dir)
   local items, meta = parse(dir .. "/review.md")
-  local rel = relpath(meta.root or root_of(path), path)
+  local root = meta.root or root_of(path)
   local count = vim.api.nvim_buf_line_count(buf)
   for _, c in ipairs(items) do
-    if c.file == rel and c["end"] <= count then
+    if stop_file(meta.roots, root, c.file) == path and c["end"] <= count then
       local st = STYLE[c.state]
       local virt
       if c.state ~= "resolved" then
@@ -418,17 +462,54 @@ local function code_window()
   return vim.api.nvim_get_current_win()
 end
 
+local function git(root, args)
+  local res = vim.system(vim.list_extend({ "git", "-C", root }, args), { text = true }):wait()
+  return res.code == 0 and vim.trim(res.stdout) or nil
+end
+
+-- The base for `file`: that of the root holding it, if its repo has the commit, else the merge-base
+-- of HEAD with origin/main. Cached per root; nil outside git.
+local function base_for(file)
+  local name = named_root(R.roots, file)
+  local root, base = R.roots[name], R.bases[name]
+  if not name then
+    root = vim.fs.relpath(R.root, file) and R.root or vim.fs.root(file, ".git")
+    base = root == R.root and R.base or nil
+  end
+  if not root then
+    return nil
+  end
+  if R.bases_of[root] == nil then
+    local ok = base and git(root, { "rev-parse", "--verify", "--quiet", base .. "^{commit}" })
+    R.bases_of[root] = ok and base or git(root, { "merge-base", "HEAD", "origin/main" }) or false
+  end
+  return R.bases_of[root] or nil
+end
+
+-- Points gitsigns' signs in `buf` (only that buffer) at its base. A no-op until gitsigns has
+-- attached; the GitSignsUpdate autocmd below calls again once it has.
+local function apply_base(buf)
+  local file = R and vim.api.nvim_buf_is_valid(buf) and vim.bo[buf].buftype == "" and buf_path(buf)
+  local bc = file and require("gitsigns.cache").cache[buf]
+  local base = bc and base_for(file)
+  if base and bc.git_obj.revision ~= base then
+    R.based[buf] = true
+    vim.api.nvim_buf_call(buf, function() pcall(require("gitsigns").change_base, base) end)
+  end
+end
+
 -- Highlights the thread's lines in the code window. With `jump`, first opens its file there with its
 -- first line at the top.
 local function show_code(c, jump)
   local w = code_window()
   R.code_win = w
-  local file = vim.fs.normalize(c.file:sub(1, 1) == "/" and c.file or (R.root .. "/" .. c.file))
+  local file = stop_file(R.roots, R.root, c.file)
   if jump then
     vim.api.nvim_set_current_win(w)
     if buf_path(0) ~= file then
       vim.cmd("edit " .. vim.fn.fnameescape(file))
     end
+    apply_base(vim.api.nvim_get_current_buf())
     local cw = vim.wo[w]
     -- Saved per buffer: the restore at close must not give another buffer in this window (the
     -- board, say) the code buffer's nowrap.
@@ -461,6 +542,7 @@ render = function(jump)
   local items, meta, idx = threads()
   R.root = meta.root or R.root
   R.base, R.agent, R.title = meta.base or R.base, meta.agent or R.agent, meta.title or R.title
+  R.roots, R.bases = meta.roots, meta.bases
   local text
   if R.draft then
     local d = R.draft
@@ -529,11 +611,10 @@ local function ensure(file)
   local _, meta = parse(file)
   local code = buf_path(0)
   R = { file = file, root = meta.root or (code and root_of(code)) or vim.fs.dirname(file), base = meta.base,
+        roots = meta.roots, bases = meta.bases, bases_of = {}, based = {},
         agent = meta.agent, title = meta.title, code_win = vim.api.nvim_get_current_win() }
-  if R.base then
-    -- Signs show what changed against the base, not against the index.
-    pcall(require("gitsigns").change_base, R.base, true)
-  end
+  -- Signs show what changed against the base, not against the index.
+  apply_base(vim.api.nvim_get_current_buf())
 end
 
 -- The box at the panel's foot where Erik writes. <C-s> (or <CR> in normal mode) saves, q or <Esc>
@@ -694,10 +775,10 @@ local function thread_here()
     return nil
   end
   local items, meta = parse(file)
-  local rel = relpath(meta.root or root_of(path), path)
+  local root = meta.root or root_of(path)
   local l = vim.fn.line(".")
   local function covers(c)
-    return c.file == rel and c.line <= l and l <= c["end"]
+    return stop_file(meta.roots, root, c.file) == path and c.line <= l and l <= c["end"]
   end
   -- The panel's thread wins when it covers this line, so a key never acts on a thread the panel
   -- does not show while the panel's own thread is under the cursor.
@@ -791,7 +872,7 @@ function M.comment(l1, l2)
   if #code > 6 then
     table.insert(quote, "> …")
   end
-  local draft = { file = relpath(R.root, path), root = R.root, l1 = l1, l2 = l2, quote = quote }
+  local draft = { file = stop_path(R.roots, R.root, path), path = path, root = R.root, l1 = l1, l2 = l2, quote = quote }
   local file = R.file
   R.draft = draft
   input({
@@ -898,8 +979,10 @@ function M.close()
   for _, b in ipairs(vim.api.nvim_list_bufs()) do
     vim.api.nvim_buf_clear_namespace(b, hl_ns, 0, -1)
   end
-  if r.base then
-    pcall(require("gitsigns").reset_base, true)
+  for b in pairs(r.based) do
+    if vim.api.nvim_buf_is_valid(b) then
+      vim.api.nvim_buf_call(b, function() pcall(require("gitsigns").change_base, nil) end)
+    end
   end
 end
 
@@ -997,7 +1080,8 @@ end
 
 -- Space v D: this file against the review's base (or origin/main), side by side.
 function M.diff()
-  require("gitsigns").diffthis(R and R.base or "origin/main", { vertical = true })
+  local file = R and buf_path(0)
+  require("gitsigns").diffthis(file and base_for(file) or "origin/main", { vertical = true })
 end
 
 -- Called by `ov --review` over the worktree's socket: leaves any float, then opens the review.
@@ -1044,7 +1128,15 @@ map("n", "<leader>vf", M.topic_files, { desc = "Files in the topic folder" })
 
 vim.api.nvim_create_autocmd({ "BufEnter", "FocusGained" }, {
   group = vim.api.nvim_create_augroup("review_marks", {}),
-  callback = function(ev) M.refresh(ev.buf) end,
+  callback = function(ev)
+    M.refresh(ev.buf)
+    apply_base(ev.buf)
+  end,
+})
+-- gitsigns attaches after BufEnter; its first update is when a new buffer can take its base.
+vim.api.nvim_create_autocmd("User", {
+  pattern = "GitSignsUpdate", group = "review_marks",
+  callback = function(ev) apply_base(ev.data and ev.data.buffer or ev.buf) end,
 })
 
 require("which-key").add({ { "<leader>v", group = "review" } })
