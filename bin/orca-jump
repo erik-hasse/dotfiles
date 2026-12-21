@@ -35,7 +35,9 @@ if [[ $target == board ]]; then
   if [[ -n $handle ]]; then
     orca terminal switch --terminal "$handle" --json >/dev/null
   else
-    orca terminal create --worktree "path:$work" --title board --command " nvim $work/pm/BOARD.md" --focus --json >/dev/null
+    # No --title: it pins the tab's name, and the lookup above needs the title that nvim sets.
+    # exec: quitting nvim ends the terminal, so a stale BOARD.md title never points at a bare shell.
+    orca terminal create --worktree "path:$work" --command " exec nvim $work/pm/BOARD.md" --focus --json >/dev/null
   fi
   exit 0
 fi
