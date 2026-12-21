@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """codex-state [-R owner/repo] <pr> ...: what Codex last said on each PR, in one line each.
 
-Codex answers a request (the PR leaving draft, or an "@codex review" comment) in one of two ways:
+Codex answers a request (the PR opening ready or leaving draft, or an "@codex review" comment) in one of two ways:
 a review when it has findings, or a +1 reaction on the PR when it has none. An "eyes" reaction
 means it is still working. A line notes a push after the answer: a rebase or a small fix keeps the
 answer; a big change needs a new "@codex review". That call is the reader's.
@@ -33,6 +33,10 @@ def state(repo: str, pr: str) -> str:
     timeline = api(repo, f"issues/{n}/timeline")
     comments = api(repo, f"issues/{n}/comments")
     asked = [e["created_at"] for e in timeline if e.get("event") == "ready_for_review"]
+    drafts = [e["event"] for e in timeline if e.get("event") in ("ready_for_review", "convert_to_draft")]
+    pull = gh("api", f"repos/{repo}/pulls/{n}")
+    if (drafts[0] == "convert_to_draft") if drafts else not pull["draft"]:
+        asked.append(pull["created_at"])
     asked += [c["created_at"] for c in comments
               if c["user"]["login"] != BOT and c["body"].strip().startswith("@codex review")]
     pushed = max((e["created_at"] for e in timeline if e.get("event") == "head_ref_force_pushed"),
