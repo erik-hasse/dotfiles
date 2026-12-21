@@ -40,10 +40,25 @@ for f in ~/.claude/sessions/<->.json(N); do
   pid=${f:t:r}
   kill -0 $pid 2>/dev/null || continue
   [[ " $(ps -E -ww -o command= -p $pid 2>/dev/null) " == *" ORCA_TERMINAL_HANDLE=$handle "* ]] || continue
-  read -r kind started spath < <(jq -r '[.kind // "", .startedAt // 0, .messagingSocketPath // ""] | @tsv' $f) || continue
-  [[ $kind == interactive && -S $spath ]] || continue
+  read -r kind entry started spath parked < <(jq -r '[.kind // "", .entrypoint // "", .startedAt // 0, .messagingSocketPath // "", .parkedJobId // ""] | @tsv' $f) || continue
+  # Headless runs (claude -p) started from the terminal inherit its handle and also say interactive.
+  [[ $kind == interactive && $entry == cli ]] || continue
+  # A parked session handed its conversation to a background job; its own socket still accepts
+  # messages but only queues them in the abandoned session. Deliver to the job instead.
+  [[ -n $parked ]] && { spath=$(job_socket $parked) || continue }
+  [[ -S $spath ]] || continue
   (( started > best )) && { best=$started; sock=$spath }
 done
+}
+
+# The socket of the live background session whose jobId is $1.
+job_socket() {
+local f
+for f in ~/.claude/sessions/<->.json(N); do
+  kill -0 ${f:t:r} 2>/dev/null || continue
+  jq -er --arg j $1 'select(.jobId == $j and .kind == "bg") | .messagingSocketPath' $f 2>/dev/null && return 0
+done
+return 1
 }
 
 if [[ -n ${file:-} ]]; then
