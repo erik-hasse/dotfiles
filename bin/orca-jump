@@ -22,7 +22,7 @@ if [[ ${1:-} == --register ]]; then
   exit 0
 fi
 # A jump moves Erik's focus: only his keys run it, never an agent.
-if [[ -n ${CLAUDECODE:-} ]]; then
+if [[ -n ${CLAUDECODE:-}${ANTIGRAVITY_AGENT:-} ]]; then
   print -u2 "orca-jump: agents never move Erik's focus"
   exit 3
 fi
