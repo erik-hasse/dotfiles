@@ -35,6 +35,7 @@ link bin/workdir     ~/.local/bin/workdir
 link bin/claude-send ~/.local/bin/claude-send
 link bin/orca-jump   ~/.local/bin/orca-jump
 link bin/codex-state ~/.local/bin/codex-state
+link bin/neon-job    ~/.local/bin/neon-job
 link ipython/ipython_config.py        ~/.ipython/profile_default/ipython_config.py
 link jupyter/jupyter_console_config.py ~/.jupyter/jupyter_console_config.py
 
